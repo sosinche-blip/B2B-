@@ -12519,6 +12519,77 @@ function App() {
     }
   }
 
+  async function unlinkAdminPlusProductLink(linkId: string) {
+    if (adminplusCatalogBusy) return;
+    const link = adminplusProductLinks.find((row) => row.id === linkId);
+    if (!link) return;
+    const confirmed = window.confirm(
+      `${link.channel} ${link.optionId}의 AI/API AdminPlus 연결을 해제할까요?\n\n채널·옵션ID·엑셀 매핑 행은 유지되고, AdminPlus 상품 연결만 미연결 상태로 전환됩니다.`,
+    );
+    if (!confirmed) return;
+
+    const now = new Date().toISOString();
+    const nextLinks = adminplusProductLinks.filter((row) => row.id !== linkId);
+    const nextAlerts = adminplusPriceAlerts.map((row) =>
+      row.linkId === linkId && !row.acknowledgedAt
+        ? { ...row, acknowledgedAt: now }
+        : row,
+    );
+
+    try {
+      setAdminplusCatalogBusy(true);
+      setAdminplusWatchSaveState({ status: "saving", message: `${link.channel} ${link.optionId} AdminPlus 연결을 해제하는 중입니다.`, savedAt: "" });
+
+      const saved = await callApi("/api/operation/settings/save", {
+        settingsKey,
+        data: {
+          ...createServerSettingsPayload(),
+          // Keep the underlying channel/option and Excel mapping row.
+          adminplusProductLinks: nextLinks,
+          adminplusProductLinkDeletedIds: [linkId],
+          adminplusPriceAlerts: nextAlerts.slice(-1000),
+          savedAt: now,
+          version: APP_VERSION,
+        },
+      });
+      if (saved.ok !== true) throw new Error(saved.message || "AdminPlus 연결 해제 서버 저장에 실패했습니다.");
+
+      let cleanup = "";
+      if (link.accountId && link.matchString) {
+        try {
+          const deleted = await callApi("/api/integrations/adminplus/catalog/matches/delete", {
+            accountId: link.accountId,
+            matchString: link.matchString,
+            confirm: true,
+          });
+          cleanup = deleted.ok === true ? " · 실제 AdminPlus 매칭도 삭제됨" : " · 실제 AdminPlus 매칭은 확인필요";
+        } catch {
+          cleanup = " · 실제 AdminPlus 매칭은 확인필요";
+        }
+      }
+
+      setAdminplusProductLinks(nextLinks);
+      setAdminplusPriceAlerts(nextAlerts);
+      setAdminplusProductLinkDrafts((prev) => {
+        const next = { ...prev };
+        delete next[linkId];
+        return next;
+      });
+      const message = `${link.channel} ${link.optionId} AI/API AdminPlus 연결을 해제했습니다. 기존 매핑 행은 유지되고 AdminPlus 미연결 상태로 이동했습니다.${cleanup}`;
+      setAdminplusWatchSaveState({ status: "success", message, savedAt: now });
+      setAdminplusCatalogMessage(message);
+      setMessage(message);
+    } catch (error) {
+      const message = `AI/API AdminPlus 연결 해제 실패: ${String(error)}`;
+      setAdminplusWatchSaveState({ status: "error", message, savedAt: "" });
+      setAdminplusCatalogMessage(message);
+      setMessage(message);
+      recordOperationalFailure("adminplus_watch_save", "API 매핑", `AdminPlus 연결 해제 ${link.channel} ${link.optionId}`, error, link.channel);
+    } finally {
+      setAdminplusCatalogBusy(false);
+    }
+  }
+
   function resolveAdminPlusCatalogSelection(
     products: AdminPlusCatalogProduct[],
     productCode: unknown,
@@ -17335,7 +17406,7 @@ ${summaryRows.join("\n")}
                       <td>{adminPlusConfiguredCost(row.baselinePrice, draft.qty, draft.shippingFee).toLocaleString()}원</td>
                       <td>{adminPlusConfiguredCost(row.currentPrice, draft.qty, draft.shippingFee).toLocaleString()}원</td>
                       <td>{row.priceStatus}{row.priceChangedAt ? ` · ${formatCredentialExpiry(row.priceChangedAt)}` : ""}{dirty ? <><br /><span className="draft-status">미저장 수정</span></> : null}</td>
-                      <td><div className="actions vertical-actions"><button type="button" className="btn-save" disabled={adminplusCatalogBusy || !dirty} onClick={() => void saveAdminPlusProductLinkCost(row.id)}>감시기준 저장</button><button type="button" className="btn-check" disabled={row.priceStatus !== "변동" || dirty} onClick={() => void acceptAdminPlusPrice(row.id)}>현재가를 새 기준가로 적용</button></div></td>
+                      <td><div className="actions vertical-actions"><button type="button" className="btn-save" disabled={adminplusCatalogBusy || !dirty} onClick={() => void saveAdminPlusProductLinkCost(row.id)}>감시기준 저장</button><button type="button" className="btn-check" disabled={row.priceStatus !== "변동" || dirty} onClick={() => void acceptAdminPlusPrice(row.id)}>현재가를 새 기준가로 적용</button><button type="button" className="btn-check" disabled={adminplusCatalogBusy} onClick={() => void unlinkAdminPlusProductLink(row.id)}>AI 매핑 해제</button></div></td>
                     </tr>;
                   })}
                   {adminPlusUnlinkedMappings().map((mapping) => (
