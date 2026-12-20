@@ -9,7 +9,7 @@ import { createXlsxBlob, readSpreadsheetRows } from "./utils/spreadsheet";
 import { joinAddressParts } from "./utils/address";
 
 type Channel = "쿠팡" | "토스";
-type MenuKey = "간편운영" | "매핑관리" | "쿠폰관리" | "스케줄러" | "운영설정";
+type MenuKey = "도매처" | "간편운영" | "매핑관리" | "쿠폰관리" | "스케줄러" | "운영설정";
 type MappingWorkspaceView = "mapping" | "adminplus" | "catalogSearch" | "forms" | "purchase";
 type MatchStatus = "매칭완료" | "미매핑";
 type InvoiceStatus = "등록준비" | "확인필요" | "송장입력완료(업로드제외)";
@@ -1125,6 +1125,50 @@ const DEFAULT_ORDER_API_FILTER: OrderApiFilter = {
   tossStatus: "PAID",
   limit: 50,
 };
+function VendorReadOnly({accounts,busy,openSettings}:{accounts:AdminPlusAccountStatusRow[];busy:boolean;openSettings:()=>void}){
+  const [available,setAvailable]=useState(false);
+  const [status,setStatus]=useState("idle");
+  const [counts,setCounts]=useState<{products:number;orders:number;tracked:number;paid:number;at:string}|null>(null);
+  const timer=useRef<number|undefined>(undefined);
+  useEffect(()=>{
+    const ready=()=>setAvailable(document.documentElement.dataset.sosincheReader==="1");
+    const receive=(event:Event)=>{
+      if(!timer.current)return;
+      clearTimeout(timer.current);timer.current=undefined;
+      try{
+        const r=JSON.parse((event as CustomEvent).detail);
+        if(r.state!=="ok"){setStatus(["account","login","layout","busy","interrupted"].includes(r.state)?r.state:"error");return}
+        const {products,orders,tracked,paid}=r;
+        if(![products,orders,tracked,paid].every(n=>Number.isSafeInteger(n)&&n>=0)||!products||!orders||tracked+paid>orders)throw Error();
+        setCounts({products,orders,tracked,paid,at:new Date().toLocaleString("ko-KR",{timeZone:"Asia/Seoul"})});
+        setStatus("ok");
+      }catch{setStatus("error")}
+    };
+    ready();document.addEventListener("sosincheReady",ready);document.addEventListener("sosincheCounts",receive);
+    return ()=>{clearTimeout(timer.current);document.removeEventListener("sosincheReady",ready);document.removeEventListener("sosincheCounts",receive)};
+  },[]);
+  const messages:Record<string,string>={idle:"로그인 상태 미확인",pending:"상품과 주문을 확인하고 있습니다. 임시 탭을 선택하지 마세요.",ok:"소신채 로그인 확인",login:"최고집에서 직접 로그인한 뒤 다시 조회하세요.",account:"소신채 계정을 확인할 수 없어 중단했습니다.",layout:"화면이나 목록을 확인하지 못했습니다. 0건으로 집계하지 않습니다.",busy:"다른 창에서 조회 중입니다.",interrupted:"임시 탭이 선택되어 중단했습니다.",error:"조회 실패 · Chrome 연결을 확인하세요."};
+  return <section className="vendorDesk">
+    <section><div className="vendorHead"><h2>최고집 홀세일</h2><b>로그인 · 조회 전용</b></div>
+      <p role="status">{available?messages[status]:"PC Chrome에 소신채 최고집 조회 확장을 설치하고 앱을 다시 열어주세요."}</p>
+      <div className="vendorLinks">
+        <button type="button" id="readWholesale" disabled={!available||status==="pending"} onClick={()=>{setCounts(null);setStatus("pending");timer.current=window.setTimeout(()=>{timer.current=undefined;setStatus("error")},40000)}}>최고집 현황 조회</button>
+        <a href="https://partner.choigozip.co.kr/" target="_blank" rel="noopener noreferrer">상품·로그인 ↗</a>
+        <a href="https://partner.choigozip.co.kr/orders" target="_blank" rel="noopener noreferrer">주문·송장 ↗</a>
+      </div>
+      {counts&&<><div className="vendorStats">{[["표시 상품",counts.products],["주문 행",counts.orders],["송장번호 확인",counts.tracked],["번호 미표시",counts.orders-counts.tracked]].map(([label,n])=><div key={label}>{label}<strong>{n}</strong></div>)}</div>
+        <p>{counts.at} KST · 번호 미표시 중 입금완료 {counts.paid}행</p></>}
+      <small>첫 화면에 표시된 목록 기준입니다. 송장번호 표시는 판매처 등록 완료를 뜻하지 않습니다. 자동발주·결제·송장 등록은 꺼져 있습니다.</small>
+    </section>
+    <section><div className="vendorHead"><h2>AdminPlus</h2><b>API · 앱에 불러온 계정 {accounts.length}개</b></div>
+      <p>인증 확인 결과입니다. 상품 조회나 발주 성공을 보장하지 않습니다.</p>
+      <div className="vendorAccounts">{accounts.map(a=><div key={a.id}><strong>{a.label||a.vendorName}</strong><span>{!a.enabled?"사용 안 함":busy?"조회 중":a.tokenOk===true?"인증 확인":a.tokenOk===false?"인증 확인 필요":"미검증"}</span></div>)}</div>
+      {!accounts.length&&<p>{busy?"조회 중":"계정 목록 미확인"}</p>}
+      <button type="button" onClick={openSettings}>연결·설정 열기</button>
+    </section>
+  </section>
+}
+
 const taskMenu: {page:MenuKey; view?:MappingWorkspaceView; name:string; icon:string; group?:string}[]=[
  {page:"간편운영",name:"오늘 운영",icon:"M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z"},
  {page:"매핑관리",view:"catalogSearch",name:"상품 검색",group:"상품 연결",icon:"M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0 M16 16l6 6"},
@@ -1134,6 +1178,7 @@ const taskMenu: {page:MenuKey; view?:MappingWorkspaceView; name:string; icon:str
  {page:"매핑관리",view:"purchase",name:"발주 파일",icon:"M5 2h10l4 4v16H5z M9 12h6 M9 16h6"},
  {page:"쿠폰관리",name:"쿠폰 관리",group:"운영 관리",icon:"M2 5h20v5a2 2 0 0 0 0 4v5H2v-5a2 2 0 0 0 0-4z M15 8v2 M15 14v2"},
  {page:"스케줄러",name:"자동화·예약",icon:"M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0 M12 6v6l4 2"},
+ {page:"도매처",name:"도매처 관리",icon:"M3 10l3-7h12l3 7H3z M5 10v11h14V10 M10 21v-7h4v7"},
  {page:"운영설정",name:"연결·설정",icon:"M3 7h4m4 0h10M3 17h10m4 0h4M7 4h4v6H7z M13 14h4v6h-4z"}
 ];
 const SAFETY = {
@@ -16655,6 +16700,7 @@ ${summaryRows.join("\n")}
         </section>
       )}
 
+      {activeMenu==="도매처" && <VendorReadOnly accounts={adminplusAccounts} busy={adminplusCredentialBusy} openSettings={()=>{setActiveMenu("운영설정");window.scrollTo(0,0)}}/>}
       {activeMenu === "간편운영" && (
         <>
           <section className="soleDates">
