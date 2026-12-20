@@ -6850,6 +6850,8 @@ function App() {
   const [rollingCouponTemplates, setRollingCouponTemplates] = useState<RollingCouponTemplate[]>([]);
   const [selectedRollingCouponIds, setSelectedRollingCouponIds] = useState<string[]>([]);
   const [couponAutomationBusy, setCouponAutomationBusy] = useState(false);
+  const [couponRead,setCouponRead]=useState<"loading"|"ok"|"failed">("loading");
+  const couponSeq=useRef(0);
   const [couponAutomationFailures, setCouponAutomationFailures] = useState<CouponAutomationFailureRow[]>([]);
   const [couponOptionLookupText, setCouponOptionLookupText] = useState("");
   const [couponOptionLookupRows, setCouponOptionLookupRows] = useState<CouponOptionLookupRow[]>([]);
@@ -6972,7 +6974,7 @@ function App() {
   });
   const [apiOverviewBusy, setApiOverviewBusy] = useState(false);
   const overviewLock = useRef(false);
-  const [pulse,setPulse]=useState<{key:string;at:number;cache:boolean;issues:{channel:string;bucket:string;status:string}[];history:boolean;error:boolean}|null>(null);
+  const [pulse,setPulse]=useState<{key:string;at:number;cache:boolean;issues:{channel:string;bucket:string;status:string}[];history:boolean;snapshot?:AdminPlusPurchaseHistoryRow[];error:boolean}|null>(null);
   const period=orderApiFilter.startDate+"|"+orderApiFilter.endDate;
   const invalidRange=!orderApiFilter.startDate||!orderApiFilter.endDate||orderApiFilter.startDate>orderApiFilter.endDate;
   const sameRange=pulse?.key===period;
@@ -9163,7 +9165,7 @@ function App() {
       });
       const issues=results.filter(r=>!r.ok).map(({channel,bucket,status})=>({channel,bucket,status}));
       const history=verifiedHistory && (serverHistory.length>0||!adminplusPurchaseHistory.length);
-      setPulse({key:cacheKey,at:cacheUsable&&cached?cached.at:Date.now(),cache:!!cacheUsable,issues,history,error:false});
+      setPulse({key:cacheKey,at:cacheUsable&&cached?cached.at:Date.now(),cache:!!cacheUsable,issues,history,snapshot:history?serverHistory:[],error:false});
       if(issues.length||!history)operationOverviewCacheRef.current=null;
       if(showMessage)setMessage(issues.length||!history?"주문 현황에 미확인 항목이 있습니다.":"주문 현황을 갱신했습니다.");
     } catch {
@@ -15531,13 +15533,18 @@ ${summaryRows.join("\n")}
   }
 
   async function fetchCouponAutomationFailures() {
+    const seq=++couponSeq.current;setCouponRead("loading");
     try {
       const result = await callApi("/api/integrations/coupang/coupons/automation-failures?status=unacknowledged");
+      if(result.ok!==true||!Array.isArray(result.summary?.rows))throw Error("COUPON_LIST");
       const rows = couponAutomationFailureRowsFromApi(result);
+      if(seq!==couponSeq.current)return rows;
+      setCouponRead("ok");
       setCouponAutomationFailures(rows);
       setCouponApiSettings((prev) => normalizeCouponApiSettings({ ...prev, unacknowledgedFailureCount: rows.length }));
       return rows;
     } catch {
+      if(seq===couponSeq.current)setCouponRead("failed");
       return [];
     }
   }
@@ -16392,7 +16399,7 @@ ${summaryRows.join("\n")}
         return [
           text(row.kind || row.category || row.title),
           text(row.channel),
-          text(row.target || row.name || row.scope),
+          text(row.target || row.name || row.scope || row.title),
           text(row.reason || row.message || row.detail),
           text(row.status),
         ];
@@ -16453,23 +16460,8 @@ ${summaryRows.join("\n")}
       title = "쿠폰 실패 상세";
       description = "현재 활성 쿠폰 자동운영 대상에서 발생한 미확인 실패 항목입니다.";
       actionLabel = "쿠폰관리에서 확인";
-      headers = [
-        "단계",
-        "옵션ID",
-        "쿠폰",
-        "내용",
-        "상태",
-      ];
-      rows = actionableCouponAutomationFailures.map((raw) => {
-        const row = asRecord(raw);
-        return [
-          text(row.stage || row.kind || row.action),
-          text(row.optionId || row.vendorItemId),
-          text(row.couponName || row.name),
-          text(row.message || row.reason || row.detail || row.error),
-          text(row.status),
-        ];
-      });
+      headers = ["단계","쿠폰","실패 내용","다음 재시도 기록","상태"];
+      rows = actionableCouponAutomationFailures.map(row=>[row.stage||"—",row.couponName||"이름 미확인",row.errorMessage||row.errorCode||"사유 미확인",row.nextRetryAt?formatCredentialExpiry(row.nextRetryAt):"미정",row.status||"미확인"]);
     }
 
     return (
@@ -16531,165 +16523,68 @@ ${summaryRows.join("\n")}
     );
   }
 
+  function renderWorkQueue(){
+    const canRead=ready && !!pulse?.history;
+    const couponKnown=couponRead==="ok";
+    const history=new Map<string,AdminPlusPurchaseHistoryRow>();
+    let undated=0;
+    for(const [idx,r] of (canRead?pulse?.snapshot||[]:[]).entries()){
+      const when=text(r.submittedAt||r.orderedAt);
+      if(!Number.isFinite(Date.parse(when))){undated++;continue}
+      if(!operationRangeIncludes(when))continue;
+      const key=JSON.stringify([r.accountId||r.vendorName,r.channel,r.sourceKey||r.orderNo||r.id||idx,r.optionId||r.vendorItemId,r.orderProductId]);
+      const prev=history.get(key);
+      if(!prev||Date.parse(text(r.adminplusStatusCheckedAt)||when)>=Date.parse(text(prev.adminplusStatusCheckedAt)||text(prev.submittedAt||prev.orderedAt)))history.set(key,r)
+    }
+    const pending=[...history.values()].filter(r=>!r.operatorResolvedAt&&!r.shipmentUploadedAt&&!/취소|반품|환불|배송완료|cancel|return|refund|delivered/i.test(text(r.adminplusStatus)+" "+text(r.marketRecheckedStatus)));
+    const payments:AdminPlusPurchaseHistoryRow[]=[], shipments:AdminPlusPurchaseHistoryRow[]=[], purchases:AdminPlusPurchaseHistoryRow[]=[];
+    for(const r of pending){
+      const paid=isAdminPlusPaymentCompleted(r)||!!r.paymentCompletedAt;
+      const actual=adminPlusFlowStatusFromActualStatus(r.adminplusStatus);
+      if(text(r.trackingNo)){shipments.push(r);continue}
+      if(!paid && !["발주완료","상품준비중","배송중"].includes(actual) && (r.paymentError||/실패|failed/i.test(text(r.paymentStatus))||actual==="수집완료"||isAdminPlusOrderSubmitted(r)&&/대기|pending/i.test(text(r.paymentStatus))))payments.push(r)
+      else if(!paid&&!isAdminPlusOrderSubmitted(r)&&r.error)purchases.push(r)
+    }
+    const items:{key:string;label:string;count:number|null;hint:string;rows?:AdminPlusPurchaseHistoryRow[]}[]=[
+      {key:"purchase",label:"발주 차단",count:purchasePreflightBlocked.length,hint:"매핑·발주 조건 확인"},
+      {key:"submit",label:"발주 오류",count:canRead?purchases.length:null,hint:"등록 기록 확인",rows:purchases},
+      {key:"pay",label:"결제 확인",count:canRead?payments.length:null,hint:"실패·입금 대기",rows:payments},
+      {key:"track",label:"송장 등록 확인",count:canRead?shipments.length:null,hint:"등록 완료 기록 없음",rows:shipments},
+      {key:"coupon",label:"쿠폰 실패",count:couponKnown?actionableCouponAutomationFailures.length:null,hint:"운영 대상 미확인 알림"},
+      {key:"address",label:"주소 차단",count:addressQualityBlocked.length,hint:"수취 주소 확인"},
+      {key:"failure",label:"운영 실패",count:unresolvedOperationalFailures.length,hint:"미해결 기록"},
+      {key:"price",label:"가격 변동",count:recentOpenAdminPlusPriceAlerts.length,hint:"공급가 확인"}
+    ];
+    const priority=items.filter(i=>i.count!==0);
+    priority.sort((a,b)=>Number(a.count===null)-Number(b.count===null));
+    const chosen=items.find(i=>i.key===operationExceptionDetail);
+    const tile=(i:typeof items[number])=><button key={i.key} type="button" disabled={i.count===null} aria-pressed={chosen===i} data-level={i.count===null?"wait":i.count?"attention":"empty"} onClick={()=>openOperationExceptionDetail(i.key)}>
+      <span>{i.label}</span><strong>{i.count===null?"미확인":i.count.toLocaleString()+"건"}</strong>
+      <small>{i.count===null?(apiOverviewBusy||i.key==="coupon"&&couponRead==="loading"?"조회 중":"현황 새로고침 필요"):i.hint}</small>
+    </button>;
+    return <section className="workQueue" aria-label="우선 확인할 업무">
+      <div className="queueHeading"><h2>먼저 확인할 일</h2><span>발주 이력은 선택 기간 기준 · 쿠폰과 운영 알림은 미해결 기록 기준</span></div>
+      {priority.length?<div className="queueTiles">{priority.map(tile)}</div>:<p>조회된 기록에 확인할 항목이 없습니다.</p>}
+      {canRead&&undated>0&&<p>날짜가 없는 이력 {undated}행은 기간 집계에서 제외했습니다.</p>}
+      {couponKnown&&couponAutomationFailures.length>actionableCouponAutomationFailures.length&&<p>활성 대상과 일치하지 않는 쿠폰 알림 {couponAutomationFailures.length-actionableCouponAutomationFailures.length}건은 쿠폰 관리에서 확인하세요.</p>}
+      {items.some(i=>i.count===0)&&<details><summary>기록 0건인 항목 보기</summary><div className="queueTiles">{items.filter(i=>i.count===0).map(tile)}</div></details>}
+      {chosen&&chosen.count!==null&&(chosen.rows?<section id="operation-exception-detail">
+        <div className="queueHeading"><h3>{chosen.label} · {chosen.count}건</h3><button type="button" onClick={()=>setOperationExceptionDetail("")}>목록 닫기</button></div>
+        <p>주문 상품별 기록입니다. 다시 처리하기 전에 판매처와 도매처의 실제 내역을 확인하세요.</p>
+        <div className="queueList">{chosen.rows.map((r,i)=><article key={i}>
+          <strong>{text(r.vendorName)||"업체 미확인"} · {text(r.channel)||"채널 미확인"}</strong>
+          <span>{text(r.vendorProductName)||"상품명 미확인"} · 주문 {text(r.orderNo)||"미확인"}</span>
+          <b>{chosen.key==="pay"?(r.paymentError||/실패|failed/i.test(text(r.paymentStatus))?"결제 실패 기록":"입금 여부 확인"):chosen.key==="track"?"송장번호 있음 · 등록 여부 확인":"발주 등록 여부 확인"}</b>
+        </article>)}</div>
+        <button type="button" onClick={()=>{setActiveMenu("스케줄러");setOperationExceptionDetail("");window.scrollTo(0,0)}}>자동화·예약 열기</button>
+      </section>:renderOperationExceptionDetail())}
+    </section>
+  }
+
   function renderOperationControlPanel() {
-    // v259-r5-9-14-operation-exception-dashboard
-    // 같은 운영 실패를 별도 하위항목과 중복 합산하지 않고,
-    // 실제 운영자가 우선 확인해야 할 5개 대표 영역만 합산합니다.
-    const operationExceptionCount =
-      purchasePreflightBlocked.length +
-      unresolvedOperationalFailures.length +
-      addressQualityBlocked.length +
-      recentOpenAdminPlusPriceAlerts.length +
-      actionableCouponAutomationFailures.length;
-
-    const operationExceptionHealthy =
-      operationExceptionCount === 0;
-
     return (
       <section className="panel operation-control-panel">
-        <div className="operation-control-head"><div><p className="eyebrow">Daily Operation Control</p><h2>오늘의 점검 항목</h2><p className="muted">수집완료는 발주 후 결제 전 상태입니다.</p></div><div className="actions"><button type="button" className="btn-download" disabled={!complete} onClick={exportDailyOperationReport}>마감보고서 다운로드</button></div></div>
-        <section
-          className={
-            operationExceptionHealthy && complete
-              ? "operation-exception-overview is-clear"
-              : "operation-exception-overview has-exception"
-          }
-          aria-live="polite"
-        >
-          <div className="operation-exception-overview-head">
-            <div>
-              <p className="eyebrow">Exception First</p>
-              <h3>
-                {operationExceptionHealthy
-                  ? complete?"현재 확인할 운영 예외가 없습니다.":"주문 현황 확인이 필요합니다."
-                  : `즉시 확인 필요 ${operationExceptionCount.toLocaleString()}건`}
-              </h3>
-              <p className="muted">
-                정상 항목보다 발주 차단·운영 실패·주소 차단·가격 변동·쿠폰 실패를 먼저 표시합니다.
-              </p>
-            </div>
-            <span
-              className={
-                operationExceptionHealthy && complete
-                  ? "operation-exception-total is-clear"
-                  : "operation-exception-total has-exception"
-              }
-            >
-              {operationExceptionHealthy
-                ? complete?"정상":"확인 대기"
-                : `${operationExceptionCount.toLocaleString()}건 확인`}
-            </span>
-          </div>
-
-          <div className="operation-exception-grid">
-            <button
-              type="button"
-              className={
-                purchasePreflightBlocked.length
-                  ? "operation-exception-card is-critical"
-                  : "operation-exception-card is-ok"
-              }
-              onClick={() => openOperationExceptionDetail("purchase")}
-              aria-pressed={operationExceptionDetail === "purchase"}
-            >
-              <span>발주 차단</span>
-              <strong>{purchasePreflightBlocked.length.toLocaleString()}건</strong>
-              <small>
-                {purchasePreflightBlocked.length
-                  ? "클릭하여 차단 목록 확인"
-                  : "정상 · 클릭하여 확인"}
-              </small>
-            </button>
-
-            <button
-              type="button"
-              className={
-                unresolvedOperationalFailures.length
-                  ? "operation-exception-card is-critical"
-                  : "operation-exception-card is-ok"
-              }
-              onClick={() => openOperationExceptionDetail("failure")}
-              aria-pressed={operationExceptionDetail === "failure"}
-            >
-              <span>운영 실패</span>
-              <strong>{unresolvedOperationalFailures.length.toLocaleString()}건</strong>
-              <small>
-                {unresolvedOperationalFailures.length
-                  ? "클릭하여 실패 원인 확인"
-                  : "정상 · 클릭하여 확인"}
-              </small>
-            </button>
-
-            <button
-              type="button"
-              className={
-                addressQualityBlocked.length
-                  ? "operation-exception-card is-critical"
-                  : "operation-exception-card is-ok"
-              }
-              onClick={() => openOperationExceptionDetail("address")}
-              aria-pressed={operationExceptionDetail === "address"}
-            >
-              <span>주소 차단</span>
-              <strong>{addressQualityBlocked.length.toLocaleString()}건</strong>
-              <small>
-                {addressQualityBlocked.length
-                  ? "클릭하여 주소 확인"
-                  : "정상 · 클릭하여 확인"}
-              </small>
-            </button>
-
-            <button
-              type="button"
-              className={
-                recentOpenAdminPlusPriceAlerts.length
-                  ? "operation-exception-card is-warning"
-                  : "operation-exception-card is-ok"
-              }
-              onClick={() => openOperationExceptionDetail("price")}
-              aria-pressed={operationExceptionDetail === "price"}
-            >
-              <span>가격 변동</span>
-              <strong>{recentOpenAdminPlusPriceAlerts.length.toLocaleString()}건</strong>
-              <small>
-                {recentOpenAdminPlusPriceAlerts.length
-                  ? "클릭하여 변동 목록 확인"
-                  : "정상 · 클릭하여 확인"}
-              </small>
-            </button>
-
-            <button
-              type="button"
-              className={
-                actionableCouponAutomationFailures.length
-                  ? "operation-exception-card is-critical"
-                  : "operation-exception-card is-ok"
-              }
-              onClick={() => openOperationExceptionDetail("coupon")}
-              aria-pressed={operationExceptionDetail === "coupon"}
-            >
-              <span>쿠폰 실패</span>
-              <strong>{actionableCouponAutomationFailures.length.toLocaleString()}건</strong>
-              <small>
-                {actionableCouponAutomationFailures.length
-                  ? "클릭하여 실패 목록 확인"
-                  : "정상 · 클릭하여 확인"}
-              </small>
-            </button>
-          </div>
-        </section>
-
-        {renderOperationExceptionDetail()}
-
-        <div className="operation-normal-flow-head">
-          <div>
-            <h3>주문 처리 현황</h3>
-            <p className="muted">
-              예외 확인 후 결제완료부터 배송완료까지의 정상 처리 흐름을 확인합니다.
-            </p>
-          </div>
-        </div>
-
+        <div className="operation-control-head"><div><p className="eyebrow">Daily Operation Control</p><h2>주문 처리 현황</h2><p className="muted">수집완료는 발주 후 결제 전 상태입니다.</p></div><div className="actions"><button type="button" className="btn-download" disabled={!complete} onClick={exportDailyOperationReport}>마감보고서 다운로드</button></div></div>
         <div className="operation-control-metrics operation-status-metrics">
           <button type="button" disabled={!ready} onClick={() => setOperationMetricDetail(operationMetricDetail === "payment" ? "" : "payment")}><span>결제완료</span><strong>{tally(operationStatusRows.payment.length,"payment")}</strong><small>마켓 결제완료</small></button>
           <button type="button" disabled={!ready} onClick={() => setOperationMetricDetail(operationMetricDetail === "collected" ? "" : "collected")}><span>수집완료</span><strong>{missing("collected")?"미확인":tally(operationStatusRows.collected.length,"collected")}</strong><small>AdminPlus 발주·미결제</small></button>
@@ -16700,9 +16595,6 @@ ${summaryRows.join("\n")}
         <div className="operation-control-metrics operation-watch-metrics">
           <button type="button" className={unresolvedAdminPlusWatchSaveFailures.length ? "metric-danger" : ""} onClick={() => { setActiveMenu("매핑관리"); setMappingWorkspaceView("adminplus"); }}>
             <span>자동감시 저장 실패</span><strong>{unresolvedAdminPlusWatchSaveFailures.length.toLocaleString()}건</strong><small>{unresolvedAdminPlusWatchSaveFailures.length ? "확인 필요" : "정상"}</small>
-          </button>
-          <button type="button" className={recentOpenAdminPlusPriceAlerts.length ? "metric-warning" : ""} onClick={() => { setActiveMenu("매핑관리"); setMappingWorkspaceView("adminplus"); }}>
-            <span>가격 변동 감지</span><strong>{recentOpenAdminPlusPriceAlerts.length.toLocaleString()}건</strong><small>{recentOpenAdminPlusPriceAlerts.length ? "가격 확인" : "정상"}</small>
           </button>
         </div>
         {operationMetricDetail&&missing(operationMetricDetail)?<p role="status">이 단계의 전체 목록을 확인하려면 현황을 새로고침하세요.</p>:renderOperationMetricDetail()}
@@ -16778,6 +16670,7 @@ ${summaryRows.join("\n")}
             </div>
           </section>
           {renderPulse()}
+          {renderWorkQueue()}
           <div className="soleTasks">
             <section><div><h2>주문 수집</h2><p>결제완료 주문을 조회한 뒤 수집할 주문을 선택하세요.</p></div>
               <button type="button" className="btn-api" disabled={orderSelectionBusy} onClick={previewSelectablePaymentOrders}>{orderSelectionBusy?"조회 중":"쿠팡·토스 주문 조회"}</button>

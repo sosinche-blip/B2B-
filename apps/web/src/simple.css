@@ -100,3 +100,22 @@ body:has(main.sole){background:#f3f6f9!important;margin:0}
  .pulseCard span{flex-direction:column}
  .pulseLine span{font-size:.9em}
 }
+
+#root .sole .workQueue{background:white;padding:16px 18px;border:1px solid var(--edge);border-radius:16px;font-size:var(--size)}
+.workQueue .queueHeading{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+#root .workQueue h2,#root .workQueue h3{font-size:1.2em;color:#173549;margin:0}
+#root .workQueue p,.queueHeading span{color:#506676;font-size:.95em;margin:4px 0;word-break:keep-all}
+.workQueue .queueTiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:10px;margin:12px 0}
+#root main.sole .workQueue .queueTiles button{display:grid;grid-template-columns:1fr auto;align-items:center;gap:4px;text-align:left;padding:12px 14px;background:#f4f7fa;color:#244358;border:1px solid #d7e1e8;box-shadow:none;border-radius:12px;opacity:1;width:100%}
+#root .workQueue .queueTiles small{grid-column:1/-1;font-weight:500;color:#495d70;font-size:.92em}
+#root main.sole .workQueue .queueTiles button[data-level=attention]{background:#fff5eb;border-color:#f6d2ad;color:#913715}
+#root main.sole .workQueue .queueTiles button[data-level=wait]{background:#fff9dd;color:#785312;border-color:#e9db9d}
+#root main.sole .workQueue .queueTiles button:is(:hover,[aria-pressed=true]):enabled{outline:2px solid #0e7567}
+#root .workQueue .queueTiles strong{font-size:1.16em}
+#root .workQueue details{margin-top:10px;color:#355366}
+#root .workQueue summary{cursor:pointer;font-weight:600}
+#operation-exception-detail{scroll-margin-top:86px;margin-top:12px;overflow:auto}
+.queueList{max-height:350px;overflow:auto;margin-bottom:12px}
+.queueList article{display:grid;grid-template-columns:1fr 1.6fr 1fr;gap:8px;border-bottom:1px solid #dde7ed;padding:14px 4px;overflow-wrap:anywhere}
+.queueList b{color:#914312}
+@media(max-width:700px){.queueList article{grid-template-columns:1fr}.workQueue .queueTiles{grid-template-columns:1fr 1fr}#root main.sole .workQueue .queueTiles button{padding:10px;grid-template-columns:1fr}#root .sole .workQueue{padding:12px}}
