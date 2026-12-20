@@ -1,0 +1,77 @@
+body:has(main.sole){background:#f3f6f9!important;margin:0}
+#root:has(main.sole){padding:0!important;max-width:none!important}
+#root main.sole{--rail:238px;--size:15px;--ink:#123146;--edge:#dce5ec;margin:0 0 0 var(--rail)!important;width:auto!important;max-width:none!important;min-width:0;padding:0 24px 56px!important;display:block!important;color:var(--ink)}
+#root main.sole.large{--size:18px;--rail:262px}
+#root main.sole>:not(header,nav){margin:0 0 14px!important}
+#root main.sole :is(button,input,select,label,summary,td,th,p){font-size:var(--size)!important;line-height:1.5!important}
+#root main.sole button{white-space:normal!important;height:auto!important;min-height:42px!important;word-break:keep-all}
+#root main.sole :is(input:not([type=checkbox],[type=radio]),select){min-height:40px!important}
+#root main.sole button:disabled{cursor:not-allowed;opacity:.58}
+#root main.sole :focus-visible,#root .sole .pick:focus-within{outline:3px solid #ed9b25!important;outline-offset:2px}
+#workMenu{position:fixed;inset:0 auto 0 0;width:var(--rail);background:#102e3c;color:#fff;padding:22px 14px;overflow:auto;z-index:101;box-sizing:border-box;display:flex;flex-direction:column;gap:4px}
+#workMenu strong{font-size:23px;padding:0 13px 20px}
+#workMenu small{color:#92ecd7;letter-spacing:2px;font-size:13px}
+#workMenu>span{font-size:13px;margin:20px 14px 6px;color:#b4ceda;font-weight:700}
+#workMenu svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.7;flex:none}
+#root main.sole #workMenu button{display:flex;align-items:center;justify-content:flex-start;text-align:left;width:100%;padding:12px 13px;border-radius:10px;background:transparent;gap:12px;box-shadow:none;border:none;color:#effaff;font-size:calc(var(--size) + 1px)!important}
+#root main.sole #workMenu button:hover{background:#254756}
+#root main.sole #workMenu button[aria-current]{background:#98efdc;color:#0c3443}
+#workMenu details{margin-top:auto;padding:20px 12px 4px;color:#b6d2dd;font-size:13px;overflow-wrap:anywhere}
+#workMenu summary{cursor:pointer}
+#root .sole .soleHead{display:flex;align-items:center;gap:10px;position:sticky;top:0;z-index:98;padding:15px 24px;margin:0 -24px 18px;background:white;border-bottom:1px solid var(--edge)}
+#root .soleHead h1{margin:0 auto 0 0;font-size:24px;color:var(--ink)}
+#root .sole .soleHead button,#root .sole .dateActions .secondary,#root .sole .soleMore{border:1px solid #cedbe4;background:white;color:#1c4256;padding:8px 14px;border-radius:9px;box-shadow:none}
+#root .sole .soleHead .menuToggle{display:none}
+#root .sole .soleMore{width:100%}
+#root .sole .soleDates,.dateActions,.soleTasks section>div:last-child{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+#root .sole .soleDates{justify-content:space-between;color:#485e70;font-size:var(--size)}
+#root .sole .dateActions label{display:flex;align-items:center;gap:6px}
+#root .sole .dateActions input{width:auto}
+.soleTasks{display:grid;grid-template-columns:1fr 1fr;gap:15px}
+#root .sole .soleTasks section,#root .sole>.panel{background:white;border:1px solid var(--edge)!important;border-radius:16px!important;box-shadow:0 3px 9px #22345005!important;padding:20px!important;min-width:0}
+.soleTasks section{display:flex;flex-direction:column;justify-content:space-between;gap:16px}
+#root .soleTasks h2{font-size:20px;color:#173549;margin:0}
+#root .soleTasks p{margin:6px 0 0;color:#506676;word-break:keep-all}
+#root main.sole .soleTasks :is(button,.pick){border:0;border-radius:10px;padding:13px 10px;color:white;font-weight:700;background:#2359d9;text-align:center;box-shadow:none}
+#root main.sole .soleTasks .btn-run{background:#076259;flex:1}
+#root main.sole .soleTasks .pick{position:relative;overflow:hidden;background:#daf5ee;color:#135b55;flex:1;cursor:pointer;display:block}
+#root .sole .pick input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+#root main.sole>.panel>.panel-head:first-child>div>h2{font-size:20px}
+#root main.sole .operation-control-head .eyebrow{display:none}
+#root main.sole :is(.panel,.order-selection-panel,.shipment-temp-panel){overflow-x:auto}
+@media(max-width:1080px){
+ #root main.sole,#root main.sole.large{--rail:0px;padding:0 12px 36px!important}
+ #root .sole .soleHead{margin:0 -12px 12px;padding:10px 12px;z-index:102}
+ #root .sole .soleHead .menuToggle{display:block}
+ #root .soleHead h1{font-size:18px}
+ #root main.sole .soleHead button{font-size:14px!important;padding:6px 9px;flex:none}
+ #workMenu{display:none;width:min(290px,95vw);top:64px;box-shadow:5px 15px 25px #16304530}
+ #workMenu.opened{display:flex}
+}
+@media(max-width:740px){
+ .soleTasks{grid-template-columns:1fr;gap:10px}
+ #root .sole .soleDates,.dateActions{width:100%}
+ #root main.sole .dateActions{display:grid;grid-template-columns:auto auto 1fr}
+ #root .dateActions>span{display:none}
+ #root .sole .dateActions label{grid-column:1/-1}
+ #root .sole .dateActions input{flex:1;width:0;min-width:0}
+ #root main.sole .soleTasks section,#root main.sole>.panel{padding:14px!important}
+ #root .sole>section.notice{overflow-wrap:anywhere}
+}
+#root main.sole .soleHead button,#root main.sole .dateActions button{width:auto!important;min-width:0!important;max-width:none!important}
+#root .sole .soleHead h1{line-height:1.25;word-break:keep-all}
+#root .sole .soleHead{width:auto!important}
+#root .sole .soleTasks .pick{white-space:normal!important;word-break:keep-all}
+#root .sole .soleTasks .btn-run{width:auto!important;min-width:0!important}
+#root .sole .soleTasks .btn-api{width:100%!important}
+#root .sole .soleTasks section>div:last-child{display:grid;grid-template-columns:1fr 1fr}
+#root .sole .soleTasks .pick,#root .sole .soleTasks .btn-run{width:100%!important;min-width:0!important;height:100%!important;box-sizing:border-box}
+#root .sole .soleTasks .pick{display:flex;align-items:center;justify-content:center}
+#root .sole .operation-control-panel .eyebrow{display:none!important}
+@media(max-width:740px){
+#root .sole .dateActions button{width:100%!important}
+#root .sole .soleHead{height:66px;gap:5px}
+#root .sole .soleHead h1{font-size:16px!important}
+#root .sole .soleHead button{padding:6px 7px!important}
+#root .sole .soleTasks section>div:last-child{grid-template-columns:1fr 1fr}
+}

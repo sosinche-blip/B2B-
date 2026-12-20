@@ -1125,14 +1125,17 @@ const DEFAULT_ORDER_API_FILTER: OrderApiFilter = {
   tossStatus: "PAID",
   limit: 50,
 };
-const MENUS: Array<{ key: MenuKey; label: string }> = [
-  { key: "간편운영", label: "오늘운영" },
-  { key: "매핑관리", label: "매핑·발주" },
-  { key: "쿠폰관리", label: "쿠폰" },
-  { key: "스케줄러", label: "자동화" },
-  { key: "운영설정", label: "설정" },
+const taskMenu: {page:MenuKey; view?:MappingWorkspaceView; name:string; icon:string; group?:string}[]=[
+ {page:"간편운영",name:"오늘 운영",icon:"M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z"},
+ {page:"매핑관리",view:"catalogSearch",name:"상품 검색",group:"상품 연결",icon:"M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0 M16 16l6 6"},
+ {page:"매핑관리",view:"mapping",name:"엑셀 매핑",icon:"M3 3h18v18H3z M3 9h18 M3 15h18 M10 9v12"},
+ {page:"매핑관리",view:"adminplus",name:"API 매칭·가격 감시",icon:"M9 14l6-6 M8 9l-4 4a5 5 0 0 0 7 7l4-4 M16 15l4-4a5 5 0 0 0-7-7l-4 4"},
+ {page:"매핑관리",view:"forms",name:"업체별 양식",group:"발주",icon:"M3 3h18v18H3z M3 9h18 M10 9v12"},
+ {page:"매핑관리",view:"purchase",name:"발주 파일",icon:"M5 2h10l4 4v16H5z M9 12h6 M9 16h6"},
+ {page:"쿠폰관리",name:"쿠폰 관리",group:"운영 관리",icon:"M2 5h20v5a2 2 0 0 0 0 4v5H2v-5a2 2 0 0 0 0-4z M15 8v2 M15 14v2"},
+ {page:"스케줄러",name:"자동화·예약",icon:"M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0 M12 6v6l4 2"},
+ {page:"운영설정",name:"연결·설정",icon:"M3 7h4m4 0h10M3 17h10m4 0h4M7 4h4v6H7z M13 14h4v6h-4z"}
 ];
-
 const SAFETY = {
   externalApiExecuted: "API 연결 중단 상태",
   finalExecutionStillDisabled: "환경변수 Gate 기준",
@@ -6746,6 +6749,8 @@ function rollingCouponStatusBucket(template: RollingCouponTemplate) {
 function App() {
   const [activeMenu, setActiveMenu] = useState<MenuKey>("간편운영");
   const [showOrderDetails, setShowOrderDetails] = useState(false);
+  const [bigText,setBigText]=useState(()=>{try{return localStorage.getItem("so.ux.large")==="1"}catch{return false}});
+  const [taskOpen,setTaskOpen]=useState(false);
   const [operationMetricDetail, setOperationMetricDetail] = useState("");
   // v259-r5-9-15-exception-card-detail-navigation
   const [operationExceptionDetail, setOperationExceptionDetail] = useState("");
@@ -6923,7 +6928,7 @@ function App() {
     "매핑/발주양식/송장양식 설정 저장 전입니다.",
   );
   const [shipmentPreviewMessage, setShipmentPreviewMessage] = useState(
-    "업체송장 선택 파일은 브라우저 앱에만 임시 보관됩니다. 쿠팡+토스 업로드를 누르면 상품준비중 주문과 매칭 결과를 먼저 확인하고, 최종 업로드에서 채널 반영과 결과 파일 다운로드를 실행합니다.",
+    "업체송장 선택 파일은 브라우저 앱에만 임시 보관됩니다. 송장 매칭 확인을 누르면 상품준비중 주문과 매칭 결과를 먼저 확인하고, 최종 업로드에서 채널 반영과 결과 파일 다운로드를 실행합니다.",
   );
   const [mappingCheckSummary, setMappingCheckSummary] =
     useState<MappingCheckSummary>(EMPTY_MAPPING_CHECK);
@@ -6972,7 +6977,7 @@ function App() {
   const [selectableOrderChannel, setSelectableOrderChannel] = useState<Channel | "전체" | null>(null);
   const [selectableOrderDiagnostics, setSelectableOrderDiagnostics] = useState<ApiDiagnosticRow[]>([]);
   const [orderSelectionBusy, setOrderSelectionBusy] = useState(false);
-  const [orderSelectionMessage, setOrderSelectionMessage] = useState("쿠팡+토스 주문조회를 눌러 결제완료 상품을 한 번에 선택하세요.");
+  const [orderSelectionMessage, setOrderSelectionMessage] = useState("쿠팡·토스 주문 조회를 눌러 결제완료 상품을 한 번에 선택하세요.");
   const [operationalFailures, setOperationalFailures] = useState<OperationalFailureRow[]>([]);
   const [failureCenterBusyId, setFailureCenterBusyId] = useState("");
   const mappingsRef = useRef<MappingRow[]>(mappings);
@@ -9236,7 +9241,7 @@ function App() {
   async function collectSelectedPaymentOrders() {
     if (orderSelectionBusy) return;
     if (!selectableOrderRows.length) {
-      setOrderSelectionMessage("먼저 쿠팡+토스 주문조회를 실행하세요.");
+      setOrderSelectionMessage("먼저 쿠팡·토스 주문 조회를 실행하세요.");
       return;
     }
     const selectedRows = selectableOrderRows.filter((row) => selectedOrderIds.includes(row.id));
@@ -10595,7 +10600,7 @@ function App() {
 
       setTemporaryVendorShipmentFiles(files);
       setTemporaryVendorInvoiceRecords(merged);
-      const messageText = `업체 송장엑셀 ${files.length}개·유효 송장 ${merged.length}행을 앱에 임시 보관했습니다. 서버·R2·Supabase에는 저장하지 않으며 새로고침하면 삭제됩니다. 쿠팡+토스 업로드를 눌러 매칭 결과를 확인하세요.`;
+      const messageText = `업체 송장엑셀 ${files.length}개·유효 송장 ${merged.length}행을 앱에 임시 보관했습니다. 서버·R2·Supabase에는 저장하지 않으며 새로고침하면 삭제됩니다. 송장 매칭 확인을 눌러 매칭 결과를 확인하세요.`;
       setShipmentPreviewMessage(`${messageText} 파일: ${files.map((file) => file.name).join(" / ")}${skipped.length ? ` / 확인필요: ${skipped.slice(0, 3).join(" / ")}` : ""}`);
       setMessage(messageText);
     } catch (error) {
@@ -16499,7 +16504,7 @@ ${summaryRows.join("\n")}
 
     return (
       <section className="panel operation-control-panel">
-        <div className="operation-control-head"><div><p className="eyebrow">Daily Operation Control</p><h2>일일 운영 점검판</h2><p className="muted">결제완료(쿠팡 ACCEPT·토스 PAID) → 수집완료(AdminPlus 발주 성공·결제 전) → 상품준비중 → 배송중 → 배송완료 흐름을 표시합니다.</p></div><div className="actions"><button type="button" className="btn-check" disabled={apiOverviewBusy} onClick={refreshOperationControl}>{apiOverviewBusy ? "조회중" : "주문상태 새로고침"}</button><button type="button" className="btn-download" onClick={exportDailyOperationReport}>마감보고서 다운로드</button></div></div>
+        <div className="operation-control-head"><div><p className="eyebrow">Daily Operation Control</p><h2>오늘의 점검 항목</h2><p className="muted">수집완료는 발주 후 결제 전 상태입니다.</p></div><div className="actions"><button type="button" className="btn-download" onClick={exportDailyOperationReport}>마감보고서 다운로드</button></div></div>
         <section
           className={
             operationExceptionHealthy
@@ -16664,29 +16669,22 @@ ${summaryRows.join("\n")}
   }
 
   return (
-    <main>
-      <header className="app-header simplified-header">
-        <div>
-          <p className="eyebrow">B2B</p>
-          <h1>B2B 자동화 시스템</h1>
-          <p className="header-version">{APP_VERSION}</p>
-        </div>
-        <span className="service-status-pill">Ncloud API 연결 운영</span>
+    <main className={bigText?"sole large":"sole"} onKeyDown={e=>{if(e.key==="Escape")setTaskOpen(false)}}>
+      <header className="soleHead">
+        <button className="menuToggle" type="button" aria-expanded={taskOpen} aria-controls="workMenu" onClick={()=>setTaskOpen(!taskOpen)}>{taskOpen?"닫기":"☰ 메뉴"}</button>
+        <h1>{taskMenu.find(t=>t.page===activeMenu && (!t.view || t.view===mappingWorkspaceView))?.name}</h1>
+        <button type="button" aria-pressed={bigText} onClick={()=>{setBigText(!bigText);try{localStorage.setItem("so.ux.large",bigText?"0":"1")}catch{}}}>{bigText?"기본 글자":"글자 크게"}</button>
       </header>
-
-      <nav className="tabs" aria-label="주요 메뉴">
-        {MENUS.map((menu) => (
-          <button
-            key={menu.key}
-            type="button"
-            className={activeMenu === menu.key ? "active" : ""}
-            onClick={() => setActiveMenu(menu.key)}
-          >
-            {menu.label}
+      <nav id="workMenu" aria-label="업무 메뉴" className={taskOpen?"opened":""}>
+        <strong>소신채 <small>B2B</small></strong>
+        {taskMenu.map(t=><React.Fragment key={t.name}>
+          {t.group && <span>{t.group}</span>}
+          <button type="button" aria-current={t.page===activeMenu && (!t.view||t.view===mappingWorkspaceView)?"page":undefined} onClick={()=>{setTaskOpen(false);if(t.view)openMappingWorkspace(t.view);else setActiveMenu(t.page);window.scrollTo(0,0)}}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d={t.icon}/></svg>{t.name}
           </button>
-        ))}
+        </React.Fragment>)}
+        <details><summary>앱 버전</summary>{APP_VERSION}</details>
       </nav>
-
       <section className="notice" aria-live="polite">
         {message}
       </section>
@@ -16722,71 +16720,33 @@ ${summaryRows.join("\n")}
         </section>
       )}
 
-      {activeMenu === "매핑관리" && (
-        <nav className="workspace-subtabs" aria-label="매핑·발주 작업 선택">
-          <button type="button" className={mappingWorkspaceView === "mapping" ? "active" : ""} onClick={() => setMappingWorkspaceView("mapping")}>상품 매핑</button>
-          <button type="button" className={mappingWorkspaceView === "adminplus" ? "active" : ""} onClick={() => setMappingWorkspaceView("adminplus")}>API 상품매칭</button>
-          <button type="button" className={mappingWorkspaceView === "catalogSearch" ? "active" : ""} onClick={() => setMappingWorkspaceView("catalogSearch")}>API 상품검색</button>
-          <button type="button" className={mappingWorkspaceView === "forms" ? "active" : ""} onClick={() => setMappingWorkspaceView("forms")}>엑셀 양식</button>
-          <button type="button" className={mappingWorkspaceView === "purchase" ? "active" : ""} onClick={() => setMappingWorkspaceView("purchase")}>발주 파일</button>
-        </nav>
-      )}
-
       {activeMenu === "간편운영" && (
         <>
-          <section className="panel simple-operation-panel">
-            <div className="flow-grid simple-operation-actions">
-              <button type="button" className="btn-api unified-order-lookup" disabled={orderSelectionBusy} onClick={previewSelectablePaymentOrders}>{orderSelectionBusy ? "쿠팡+토스 조회중" : "쿠팡+토스 주문조회"}</button>
-              <button type="button" className="btn-run" disabled={!selectedOrderIds.length || orderSelectionBusy} onClick={collectSelectedPaymentOrders}>선택 주문 수집</button>
-              <label className="file-button btn-upload">
-                업체송장 선택
-                <input type="file" accept=".xlsx,.xls,.csv,text/csv" multiple disabled={shipmentUploadBusy} onChange={handleVendorShipmentFilesToPurchase} />
-              </label>
-              <button type="button" className="btn-run" disabled={shipmentUploadBusy} onClick={runShipmentUploadAll}>쿠팡+토스 업로드</button>
-              <button type="button" className="secondary" onClick={() => setShowOrderDetails((value) => !value)}>{showOrderDetails ? "상세 주문 닫기" : "상세 주문 열기"}</button>
-            </div>
-          </section>
-
-          {renderOrderSelectionPanel()}
-          {renderTemporaryShipmentPanel()}
-
-          <section className="api-overview-toolbar api-overview-toolbar-inline">
+          <section className="soleDates">
             <span>{apiOverviewMessage}</span>
-            <div className="actions api-overview-inline-controls">
+            <div className="dateActions">
               <label>시작일 <input type="date" value={orderApiFilter.startDate} onChange={(event) => { rollingOrderRangeEndRef.current = ""; setOrderApiFilter((prev) => ({ ...prev, startDate: event.target.value })); }} /></label>
               <span>~</span>
               <label>종료일 <input type="date" value={orderApiFilter.endDate} onChange={(event) => { rollingOrderRangeEndRef.current = ""; setOrderApiFilter((prev) => ({ ...prev, endDate: event.target.value })); }} /></label>
-              <button type="button" className="btn-check" disabled={apiOverviewBusy} onClick={() => refreshApiOverview(true, true)}>{apiOverviewBusy ? "조회중" : "현황 새로고침"}</button>
+              <button type="button" className="secondary" onClick={() => applyOrderDateRange(1)}>오늘</button>
+              <button type="button" className="secondary" onClick={() => applyOrderDateRange(7)}>최근 7일</button>
+              
+               <button type="button" className="btn-check" disabled={apiOverviewBusy} onClick={refreshOperationControl}>{apiOverviewBusy?"조회 중":"현황 새로고침"}</button>
             </div>
           </section>
-          <details className="advanced-details channel-overview-details">
-            <summary>채널별 주문현황 보기</summary>
-            <div className="advanced-details-body">
-          <section className="metrics channel-operation-metrics">
-            <div>
-              <span>쿠팡 결제완료</span>
-              <strong>{apiOverviewCounts.coupangPayment.toLocaleString()}건</strong>
-            </div>
-            <div>
-              <span>토스 결제완료</span>
-              <strong>{apiOverviewCounts.tossPayment.toLocaleString()}건</strong>
-            </div>
-            <div>
-              <span>쿠팡 상품준비중</span>
-              <strong>{apiOverviewCounts.coupangPreparing.toLocaleString()}건</strong>
-            </div>
-            <div>
-              <span>토스 상품준비중</span>
-              <strong>{apiOverviewCounts.tossPreparing.toLocaleString()}건</strong>
-            </div>
-          </section>            </div>
-          </details>
-
-          {renderOperationControlPanel()}
-        </>
-      )}
-
-      {activeMenu === "간편운영" && showOrderDetails && (
+          <div className="soleTasks">
+            <section><div><h2>주문 수집</h2><p>결제완료 주문을 조회한 뒤 수집할 주문을 선택하세요.</p></div>
+              <button type="button" className="btn-api" disabled={orderSelectionBusy} onClick={previewSelectablePaymentOrders}>{orderSelectionBusy?"조회 중":"쿠팡·토스 주문 조회"}</button>
+            </section>
+            <section><div><h2>송장 등록</h2><p>파일을 선택하고 매칭 결과를 확인한 뒤 최종 업로드하세요.</p></div>
+              <div><label className="pick">업체송장 선택<input type="file" aria-label="업체송장 선택" multiple accept=".xlsx,.xls,.csv,text/csv" disabled={shipmentUploadBusy} onChange={handleVendorShipmentFilesToPurchase}/></label>
+              <button type="button" className="btn-run" disabled={shipmentUploadBusy||!temporaryVendorInvoiceRecords.length} onClick={runShipmentUploadAll}>{shipmentUploadBusy?"처리 중":"송장 매칭 확인"}</button></div>
+            </section>
+          </div>
+          {renderOrderSelectionPanel()}
+          {renderTemporaryShipmentPanel()}
+          <button className="soleMore" type="button" aria-expanded={showOrderDetails} onClick={()=>setShowOrderDetails(v=>!v)}>{showOrderDetails?"상세 관리 닫기":"주문 필터·미매핑·진단 열기"}</button>
+          {activeMenu === "간편운영" && showOrderDetails && (
         <section className="panel">
           <PanelHead
             title="주문관리"
@@ -16797,34 +16757,6 @@ ${summaryRows.join("\n")}
             <span className="muted">주문수집 버튼을 누르면 이전 수집결과와 발주파일 표시를 자동 초기화한 뒤, 현재 조회조건 기준으로 새 주문만 표시합니다.</span>
           </section>
           <div className="filter-box api-filter-box">
-            <label>
-              조회 시작일
-              <input
-                type="date"
-                value={orderApiFilter.startDate}
-                onChange={(event) => {
-                  rollingOrderRangeEndRef.current = "";
-                  setOrderApiFilter((prev) => ({
-                    ...prev,
-                    startDate: event.target.value,
-                  }));
-                }}
-              />
-            </label>
-            <label>
-              조회 종료일
-              <input
-                type="date"
-                value={orderApiFilter.endDate}
-                onChange={(event) => {
-                  rollingOrderRangeEndRef.current = "";
-                  setOrderApiFilter((prev) => ({
-                    ...prev,
-                    endDate: event.target.value,
-                  }));
-                }}
-              />
-            </label>
             <label>
               쿠팡 상태값
               <input
@@ -16867,65 +16799,14 @@ ${summaryRows.join("\n")}
               />
             </label>
             <div className="quick-range-actions">
-              <button type="button" className="secondary" onClick={() => applyOrderDateRange(1)}>오늘</button>
-              <button type="button" className="secondary" onClick={() => applyOrderDateRange(7)}>최근 7일</button>
               <button type="button" className="btn-save" onClick={applyPaymentStatusPreset}>결제완료</button>
               <button type="button" className="btn-run" onClick={applyPreparingStatusPreset}>상품준비중</button>
             </div>
           </div>
           <div className="actions operation-actions">
-            <button
-              type="button"
-              className="btn-api unified-order-lookup"
-              disabled={orderSelectionBusy}
-              onClick={previewSelectablePaymentOrders}
-            >
-              {orderSelectionBusy ? "쿠팡+토스 조회중" : "쿠팡+토스 주문조회"}
-            </button>
-            <button
-              type="button"
-              className="btn-run"
-              disabled={!selectedOrderIds.length || orderSelectionBusy}
-              onClick={collectSelectedPaymentOrders}
-            >
-              선택 주문 수집
-            </button>
-            <label className="file-button btn-upload">
-              업체송장 선택
-              <input
-                type="file"
-                accept=".xlsx,.xls,.csv,text/csv"
-                multiple
-                disabled={shipmentUploadBusy}
-                onChange={handleVendorShipmentFilesToPurchase}
-              />
-            </label>
-            <button
-              type="button"
-              className="btn-download"
-              onClick={exportMissingMappings}
-            >
-              미매핑 엑셀
-            </button>
-
-            <button
-              type="button"
-              className="btn-api"
-              disabled={shipmentUploadBusy}
-              onClick={runShipmentUploadAll}
-            >
-              쿠팡+토스 업로드
-            </button>
-            <button
-              type="button"
-              className="secondary"
-              onClick={clearOneDayWork}
-            >
-              초기화
-            </button>
+            <button type="button" className="btn-download" onClick={exportMissingMappings}>미매핑 엑셀</button>
+            <button type="button" className="secondary" onClick={clearOneDayWork}>하루 작업 초기화</button>
           </div>
-          {renderOrderSelectionPanel()}
-          {renderTemporaryShipmentPanel()}
           <AdvancedDetails title="고급진단">
             <div className="actions advanced-actions">
               <button
@@ -16975,9 +16856,6 @@ ${summaryRows.join("\n")}
               </button>
               <button type="button" className="btn-download" onClick={exportAllPurchases}>
                 전체 발주
-              </button>
-              <button type="button" className="btn-run" onClick={runShipmentUploadAll}>
-                쿠팡+토스 업로드
               </button>
               <label className="file-button btn-upload">
                 쿠팡 업로드
@@ -17072,6 +16950,33 @@ ${summaryRows.join("\n")}
               ])}
           />
         </section>
+      )}
+
+      <details className="advanced-details channel-overview-details">
+            <summary>채널별 주문현황 보기</summary>
+            <div className="advanced-details-body">
+          <section className="metrics channel-operation-metrics">
+            <div>
+              <span>쿠팡 결제완료</span>
+              <strong>{apiOverviewCounts.coupangPayment.toLocaleString()}건</strong>
+            </div>
+            <div>
+              <span>토스 결제완료</span>
+              <strong>{apiOverviewCounts.tossPayment.toLocaleString()}건</strong>
+            </div>
+            <div>
+              <span>쿠팡 상품준비중</span>
+              <strong>{apiOverviewCounts.coupangPreparing.toLocaleString()}건</strong>
+            </div>
+            <div>
+              <span>토스 상품준비중</span>
+              <strong>{apiOverviewCounts.tossPreparing.toLocaleString()}건</strong>
+            </div>
+          </section>            </div>
+          </details>
+
+          {renderOperationControlPanel()}
+        </>
       )}
 
       {activeMenu === "매핑관리" && mappingWorkspaceView === "mapping" && (
@@ -19475,3 +19380,5 @@ function DataTable({
 }
 
 export default App;
+
+import "./simple.css";
