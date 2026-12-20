@@ -145,3 +145,5 @@ body:has(main.sole){background:#f3f6f9!important;margin:0}
 #root .apDeleteBox .deleteDecisions{display:flex;gap:10px;justify-content:flex-end;margin-top:20px;flex-wrap:wrap}
 #root .apDeleteBox button{width:auto;padding:10px 14px;background:#eaf0f6;color:#153849}
 #root .apDeleteBox button.danger{background:#bd2727;color:white}
+
+.flowVendorCard .vendorStats strong{font-variant-numeric:tabular-nums}

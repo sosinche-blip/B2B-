@@ -1125,6 +1125,40 @@ const DEFAULT_ORDER_API_FILTER: OrderApiFilter = {
   tossStatus: "PAID",
   limit: 50,
 };
+function OrderflowCard(){
+ const [ready,setReady]=useState(false);
+ const [state,setState]=useState("idle");
+ const [data,setData]=useState<{count:number;latest:boolean;time:string}|null>(null);
+ const timer=useRef<number|undefined>(undefined);
+ useEffect(()=>{
+  const init=()=>setReady(document.documentElement.dataset.flowReader==="1");
+  function receive(e:Event){
+   if(!timer.current)return;
+   clearTimeout(timer.current);timer.current=undefined;
+   try{
+    const r=JSON.parse((e as CustomEvent).detail);
+    if(r.state!=="ok"){setState(["multiple","missing","layout","many","absent"].includes(r.state)?r.state:"error");return}
+    if(!Number.isSafeInteger(r.count)||r.count<0||typeof r.latest!=="boolean")throw Error();
+    setData({count:r.count,latest:r.latest,time:new Date().toLocaleTimeString("ko-KR",{timeZone:"Asia/Seoul"})});
+    setState("ok");
+   }catch{setState("error")}
+  }
+  init();document.addEventListener("flowReady",init);document.addEventListener("flowResult",receive);
+  return ()=>{clearTimeout(timer.current);timer.current=undefined;document.removeEventListener("flowReady",init);document.removeEventListener("flowResult",receive)};
+ },[]);
+ const msg:Record<string,string>={idle:"같은 Chrome 창에서 벤더 목록을 열고 계정을 확인한 뒤 조회하세요.",pending:"열린 벤더 목록 확인 중…",missing:"벤더 목록을 열고 로그인한 뒤 이 화면으로 돌아오세요.",multiple:"같은 창에 벤더 목록 탭을 하나만 남겨주세요.",absent:"현재 목록에 초록청년이 없습니다. 계정과 필터를 확인하세요.",many:"초록청년이 여러 개입니다. 조회를 중단했습니다.",layout:"벤더 목록을 새로고침하고 표가 보이면 다시 조회하세요.",error:"확장 프로그램과 탭 연결을 확인하세요.",ok:"초록청년 행 확인 완료"};
+ return <section className="flowVendorCard">
+  <div className="vendorHead"><h2>초록청년 · Orderflow</h2><b>로그인 · 조회 전용</b></div>
+  <p role="status">{ready?msg[state]:"PC Chrome에 소신채 Orderflow 조회 확장을 설치한 뒤 앱을 새로고침하세요."}</p>
+  <div className="vendorLinks">
+   <a href="https://app.orderflow.kr/seller/hub/vendors" target="_blank" rel="noopener noreferrer">벤더 목록 열기 ↗</a>
+   <button type="button" id="readFlow" disabled={!ready||state==="pending"} onClick={()=>{setData(null);setState("pending");timer.current=window.setTimeout(()=>{timer.current=undefined;setState("error")},12000)}}>초록청년 조회</button>
+  </div>
+  {data&&<div className="vendorStats"><div>벤더 상품 수<strong>{data.count.toLocaleString("ko-KR")}개</strong></div><div>연결 상태<strong>{data.latest?"최신":"직접 확인 필요"}</strong></div><div>화면 확인 시각 · KST<strong>{data.time}</strong></div></div>}
+  <small>열려 있는 목록 기준입니다. 상호는 자동 확인되지 않습니다. 발주·결제·송장 등록은 실행하지 않습니다.</small>
+ </section>
+}
+
 function VendorReadOnly({accounts,busy,openSettings}:{accounts:AdminPlusAccountStatusRow[];busy:boolean;openSettings:()=>void}){
   const [available,setAvailable]=useState(false);
   const [status,setStatus]=useState("idle");
@@ -1148,7 +1182,7 @@ function VendorReadOnly({accounts,busy,openSettings}:{accounts:AdminPlusAccountS
     return ()=>{clearTimeout(timer.current);document.removeEventListener("sosincheReady",ready);document.removeEventListener("sosincheCounts",receive)};
   },[]);
   const messages:Record<string,string>={idle:"로그인 상태 미확인",pending:"상품과 주문을 확인하고 있습니다. 임시 탭을 선택하지 마세요.",ok:"소신채 로그인 확인",login:"최고집에서 직접 로그인한 뒤 다시 조회하세요.",account:"소신채 계정을 확인할 수 없어 중단했습니다.",layout:"화면이나 목록을 확인하지 못했습니다. 0건으로 집계하지 않습니다.",busy:"다른 창에서 조회 중입니다.",interrupted:"임시 탭이 선택되어 중단했습니다.",error:"조회 실패 · Chrome 연결을 확인하세요."};
-  return <section className="vendorDesk">
+  return <section className="vendorDesk"><OrderflowCard/>
     <section><div className="vendorHead"><h2>최고집 홀세일</h2><b>로그인 · 조회 전용</b></div>
       <p role="status">{available?messages[status]:"PC Chrome에 소신채 최고집 조회 확장을 설치하고 앱을 다시 열어주세요."}</p>
       <div className="vendorLinks">
