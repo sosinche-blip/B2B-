@@ -75,3 +75,28 @@ body:has(main.sole){background:#f3f6f9!important;margin:0}
 #root .sole .soleHead button{padding:6px 7px!important}
 #root .sole .soleTasks section>div:last-child{grid-template-columns:1fr 1fr}
 }
+
+/* Marketplace read status */
+#root .sole .soleDates{justify-content:flex-start;margin-bottom:10px!important}
+#root .sole .orderPulse{border:1px solid #d8e2eb;border-radius:14px;background:white;overflow:hidden;font-size:var(--size)}
+#root .sole .pulseLine{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center;justify-content:space-between;padding:10px 16px;background:#ecf3fe;color:#284a74}
+#root .sole .pulseLine[data-kind=ok]{background:#e0f6ef;color:#09594e}
+#root .sole .pulseLine[data-kind=warn]{background:#fff1d8;color:#7c4309}
+.pulseGrid{display:grid;grid-template-columns:1fr 1fr}
+.pulseCard{display:grid;grid-template-columns:auto 1fr 1fr;gap:9px 16px;align-items:center;padding:15px 18px;font-variant-numeric:tabular-nums}
+.pulseCard+.pulseCard{border-left:1px solid #dbe3ef}
+.pulseCard>strong{color:#1854ab}
+.pulseCard:first-child>strong{color:#953b1d}
+.pulseCard span{display:flex;align-items:center;justify-content:space-around;gap:5px;flex-wrap:wrap;word-break:keep-all;color:#495c71}
+.pulseCard span b{color:#112f44;font-size:1.12em}
+.pulseCard small{grid-column:1/-1;color:#973810;font-size:1em}
+#root .orderPulse p{padding:8px 16px;background:#fffbf3;margin:0;color:#764117;border-top:1px solid #f1e4d0}
+@media(max-width:1170px){
+ .pulseGrid{grid-template-columns:1fr}
+ .pulseCard+.pulseCard{border-left:none;border-top:1px solid #dbe3ef}
+ .pulseCard{padding:11px 12px;gap:6px 10px}
+}
+@media(max-width:550px){
+ .pulseCard span{flex-direction:column}
+ .pulseLine span{font-size:.9em}
+}

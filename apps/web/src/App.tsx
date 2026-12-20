@@ -6767,6 +6767,7 @@ function App() {
       bucket: "payment" | "preparing" | "shipping" | "delivered";
       error?: string;
     }>;
+    verifiedHistory:boolean;
     serverHistory: AdminPlusPurchaseHistoryRow[];
   } | null>(null);
   const [mappingWorkspaceView, setMappingWorkspaceView] = useState<MappingWorkspaceView>("mapping");
@@ -6921,7 +6922,7 @@ function App() {
   const [sessionKey, setSessionKey] = useState(DEFAULT_SESSION_KEY);
   const [settingsKey, setSettingsKey] = useState(DEFAULT_SETTINGS_KEY);
   const [message, setMessage] = useState(
-    "서버 운영은 Supabase SQL 실행 → 연결 확인 → 운영점검 → 로그 저장/확인 순서로 먼저 점검합니다. 스케줄러 중복 실행은 운영로그 기준으로 차단합니다.",
+    "발주·결제 전에는 기존 처리 내역을 확인하세요.",
   );
   const [serverMessage, setServerMessage] = useState("서버 점검 전입니다.");
   const [settingsMessage, setSettingsMessage] = useState(
@@ -6970,7 +6971,44 @@ function App() {
     tossPreparing: 0,
   });
   const [apiOverviewBusy, setApiOverviewBusy] = useState(false);
-  const [apiOverviewMessage, setApiOverviewMessage] = useState("앱 시작 시 쿠팡·토스 현황을 API에서 조회합니다.");
+  const overviewLock = useRef(false);
+  const [pulse,setPulse]=useState<{key:string;at:number;cache:boolean;issues:{channel:string;bucket:string;status:string}[];history:boolean;error:boolean}|null>(null);
+  const period=orderApiFilter.startDate+"|"+orderApiFilter.endDate;
+  const invalidRange=!orderApiFilter.startDate||!orderApiFilter.endDate||orderApiFilter.startDate>orderApiFilter.endDate;
+  const sameRange=pulse?.key===period;
+  const ready=!!pulse && sameRange && !invalidRange && !apiOverviewBusy && !pulse.error;
+  const complete=ready && pulse?.issues.length===0 && pulse.history;
+  const labels:Record<string,string>={payment:"결제완료",preparing:"상품준비중",shipping:"배송중",delivered:"배송완료",collected:"수집완료"};
+  function missing(bucket:string,channel?:string){
+    return !ready || (bucket==="collected"&&!pulse?.history) || !!pulse?.issues.some(i=>i.bucket===(bucket==="collected"?"payment":bucket)&&(!channel||i.channel===channel));
+  }
+  function tally(n:number,bucket:string,channel?:string){
+    if(!ready)return "—";
+    if(missing(bucket,channel))return n?n.toLocaleString()+"건 이상":"미확인";
+    return n.toLocaleString()+"건";
+  }
+  function renderPulse(){
+    const time=pulse?new Date(pulse.at).toLocaleString("ko-KR",{timeZone:"Asia/Seoul",month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false}):"";
+    const caption=invalidRange?"시작일과 종료일을 확인하세요":apiOverviewBusy?"주문 현황 조회 중":!pulse?"첫 조회 대기":!sameRange?"기간 변경 · 현황 새로고침을 눌러주세요":pulse.error||pulse.issues.length===10?"조회 실패 · 현황 새로고침으로 다시 시도하세요":complete?"주문 현황 조회 완료":"일부 미확인 · 현황 새로고침으로 다시 시도하세요";
+    return <section className="orderPulse" aria-label="판매처별 주문 조회">
+      <div className="pulseLine" role="status" data-kind={complete?"ok":apiOverviewBusy||!pulse?"wait":"warn"}><b>{caption}</b>
+      {pulse && sameRange && !apiOverviewBusy && <span>{pulse.cache?"저장된 조회 결과":complete?"조회 완료":"조회 시도"} · {time} KST</span>}</div>
+      <div className="pulseGrid">
+      {(["쿠팡","토스"] as const).map(c=>{
+        const cp=c==="쿠팡";
+        const failed=Array.from(new Set(pulse?.issues.filter(i=>i.channel===c).map(i=>labels[i.bucket])||[]));
+        return <div key={c} className="pulseCard"><strong>{c}</strong>
+          <span>결제완료 <b>{tally(cp?apiOverviewCounts.coupangPayment:apiOverviewCounts.tossPayment,"payment",c)}</b></span>
+          <span>상품준비중 <b>{tally(cp?apiOverviewCounts.coupangPreparing:apiOverviewCounts.tossPreparing,"preparing",c)}</b></span>
+          {ready && failed.length>0 && <small>미확인 · {failed.join(" / ")}</small>}
+        </div>
+      })}
+      </div>
+      {ready&&!pulse?.history&&<p>AdminPlus 최신 발주 이력이 확인되지 않아 수집완료 집계를 보류했습니다.</p>}
+      {pulse&&!complete&&!apiOverviewBusy&&<p>미확인 항목은 0건으로 집계하지 않습니다. 마감보고서는 전체 조회가 완료되면 받을 수 있습니다.</p>}
+    </section>;
+  }
+
   const [operationStatusRows, setOperationStatusRows] = useState<{ collected: OrderRow[]; payment: OrderRow[]; preparing: OrderRow[]; shipping: OrderRow[]; delivered: OrderRow[] }>({ collected: [], payment: [], preparing: [], shipping: [], delivered: [] });
   const [selectableOrderRows, setSelectableOrderRows] = useState<OrderRow[]>([]);
   const [selectedOrderIds, setSelectedOrderIds] = useState<string[]>([]);
@@ -8829,6 +8867,7 @@ function App() {
 
     return {
       rows,
+      validOverview: result.ok===true && !/paused|waiting_for_endpoint|preview_only/i.test(String(result.mode||"")) && Array.isArray(result.summary?.sampleOrders) && !(Number(result.summary?.normalizedRows)>0&&!rows.length),
       rawRows: Number(result.summary?.rawRows || rows.length),
       normalizedRows: Number(result.summary?.normalizedRows || rows.length),
     };
@@ -8954,9 +8993,10 @@ function App() {
     }
   }
 
-  async function refreshAdminPlusPurchaseHistoryForDashboard() {
+  async function refreshAdminPlusPurchaseHistoryForDashboard(note?: (ok:boolean)=>void) {
     try {
       const result = await callApi("/api/integrations/adminplus/purchase/status", {});
+      note?.(result.ok===true && Array.isArray(result.summary?.rows));
       const rows = Array.isArray(result.summary?.rows) ? result.summary?.rows as unknown as AdminPlusPurchaseHistoryRow[] : [];
       if (rows.length || adminplusPurchaseHistory.length === 0) setAdminplusPurchaseHistory(rows);
       setAdminplusAutomationMessage(result.message || `주문 진행상태 ${rows.length}건을 갱신했습니다.`);
@@ -8985,8 +9025,10 @@ function App() {
   }
 
   async function refreshApiOverview(showMessage = true, forceRefresh = false) {
-    if (apiOverviewBusy) return;
+    if (overviewLock.current||invalidRange) return;
+    overviewLock.current=true;
     setApiOverviewBusy(true);
+    let verifiedHistory=false;
     try {
       type OperationFetchResult = {
         ok: boolean;
@@ -9024,6 +9066,7 @@ function App() {
           try {
             const fetched = await fetchOperationStatus(channel, status, orderApiFilter.startDate, orderApiFilter.endDate);
 
+            if(!fetched.validOverview)throw Error("주문 응답 미확인");
             rows.push({
               ok: true,
               channel,
@@ -9064,9 +9107,10 @@ function App() {
       if (cacheUsable && cached) {
         results = cached.results;
         serverHistory = cached.serverHistory;
+        verifiedHistory=cached.verifiedHistory;
       } else {
         const serverHistoryPromise =
-          refreshAdminPlusPurchaseHistoryForDashboard();
+          refreshAdminPlusPurchaseHistoryForDashboard(ok=>{verifiedHistory=ok});
 
         const coupangSpecs = specs.filter(
           ([channel]) => channel === "쿠팡",
@@ -9085,7 +9129,7 @@ function App() {
         serverHistory = await serverHistoryPromise;
 
         operationOverviewCacheRef.current = {
-          key: cacheKey,
+          key: cacheKey, verifiedHistory,
           at: Date.now(),
           results,
           serverHistory,
@@ -9117,17 +9161,16 @@ function App() {
         coupangPreparing: grouped.preparing.filter((row) => row.channel === "쿠팡").length,
         tossPreparing: grouped.preparing.filter((row) => row.channel === "토스").length,
       });
-      const failed = results.filter((result) => !result.ok).length;
-      const preparingApi = results
-        .filter((result) => result.ok && result.bucket === "preparing")
-        .map((result) => `${result.channel} ${result.normalizedRows}건`)
-        .join(" · ");
-      const summary = `현재상태 API 갱신 (${orderApiFilter.startDate}~${orderApiFilter.endDate}): 결제완료 ${grouped.payment.length}건 · 수집완료 ${grouped.collected.length}건 · 상품준비중 ${grouped.preparing.length}건${preparingApi ? ` [${preparingApi}]` : ""} · 배송중 ${grouped.shipping.length}건 · 배송완료 ${grouped.delivered.length}건${failed ? ` · 조회실패 ${failed}건` : ""}`;
-      setApiOverviewMessage(summary); if (showMessage) setMessage(summary);
-    } catch (error) {
-      const summary = `쿠팡·토스 현재상태 자동조회 실패: ${String(error)}`;
-      setApiOverviewMessage(summary); if (showMessage) setMessage(summary);
-    } finally { setApiOverviewBusy(false); }
+      const issues=results.filter(r=>!r.ok).map(({channel,bucket,status})=>({channel,bucket,status}));
+      const history=verifiedHistory && (serverHistory.length>0||!adminplusPurchaseHistory.length);
+      setPulse({key:cacheKey,at:cacheUsable&&cached?cached.at:Date.now(),cache:!!cacheUsable,issues,history,error:false});
+      if(issues.length||!history)operationOverviewCacheRef.current=null;
+      if(showMessage)setMessage(issues.length||!history?"주문 현황에 미확인 항목이 있습니다.":"주문 현황을 갱신했습니다.");
+    } catch {
+      operationOverviewCacheRef.current=null;
+      setPulse({key:period,at:Date.now(),cache:false,issues:[],history:false,error:true});
+      if(showMessage)setMessage("주문 현황 조회에 실패했습니다.");
+    } finally { overviewLock.current=false;setApiOverviewBusy(false); }
   }
 
   async function previewSelectablePaymentOrders() {
@@ -15997,9 +16040,9 @@ ${summaryRows.join("\n")}
     setMessage("해결 완료된 일반 실패기록을 화면에서 정리했습니다. 서버 운영로그는 유지됩니다.");
   }
 
-  async function refreshOperationControl() {
-    await Promise.allSettled([refreshApiOverview(false, true), fetchCouponAutomationFailures()]);
-    setMessage("쿠팡·토스 현재 주문상태를 새로고침했습니다.");
+  async function refreshOperationControl(){
+    if(overviewLock.current||invalidRange)return;
+    await Promise.allSettled([refreshApiOverview(false,true),fetchCouponAutomationFailures()]);
   }
 
   async function exportDailyOperationReport() {
@@ -16245,7 +16288,7 @@ ${summaryRows.join("\n")}
   }
 
   function renderOperationMetricDetail() {
-    if (!operationMetricDetail) return null;
+    if (!operationMetricDetail||!ready) return null;
     const source = operationMetricDetail === "collected" ? operationStatusRows.collected
       : operationMetricDetail === "payment" ? operationStatusRows.payment
       : operationMetricDetail === "preparing" ? operationStatusRows.preparing
@@ -16504,10 +16547,10 @@ ${summaryRows.join("\n")}
 
     return (
       <section className="panel operation-control-panel">
-        <div className="operation-control-head"><div><p className="eyebrow">Daily Operation Control</p><h2>오늘의 점검 항목</h2><p className="muted">수집완료는 발주 후 결제 전 상태입니다.</p></div><div className="actions"><button type="button" className="btn-download" onClick={exportDailyOperationReport}>마감보고서 다운로드</button></div></div>
+        <div className="operation-control-head"><div><p className="eyebrow">Daily Operation Control</p><h2>오늘의 점검 항목</h2><p className="muted">수집완료는 발주 후 결제 전 상태입니다.</p></div><div className="actions"><button type="button" className="btn-download" disabled={!complete} onClick={exportDailyOperationReport}>마감보고서 다운로드</button></div></div>
         <section
           className={
-            operationExceptionHealthy
+            operationExceptionHealthy && complete
               ? "operation-exception-overview is-clear"
               : "operation-exception-overview has-exception"
           }
@@ -16518,7 +16561,7 @@ ${summaryRows.join("\n")}
               <p className="eyebrow">Exception First</p>
               <h3>
                 {operationExceptionHealthy
-                  ? "현재 즉시 확인할 운영 예외가 없습니다."
+                  ? complete?"현재 확인할 운영 예외가 없습니다.":"주문 현황 확인이 필요합니다."
                   : `즉시 확인 필요 ${operationExceptionCount.toLocaleString()}건`}
               </h3>
               <p className="muted">
@@ -16527,13 +16570,13 @@ ${summaryRows.join("\n")}
             </div>
             <span
               className={
-                operationExceptionHealthy
+                operationExceptionHealthy && complete
                   ? "operation-exception-total is-clear"
                   : "operation-exception-total has-exception"
               }
             >
               {operationExceptionHealthy
-                ? "정상"
+                ? complete?"정상":"확인 대기"
                 : `${operationExceptionCount.toLocaleString()}건 확인`}
             </span>
           </div>
@@ -16648,11 +16691,11 @@ ${summaryRows.join("\n")}
         </div>
 
         <div className="operation-control-metrics operation-status-metrics">
-          <button type="button" onClick={() => setOperationMetricDetail(operationMetricDetail === "payment" ? "" : "payment")}><span>결제완료</span><strong>{operationStatusRows.payment.length.toLocaleString()}건</strong><small>마켓 결제완료</small></button>
-          <button type="button" onClick={() => setOperationMetricDetail(operationMetricDetail === "collected" ? "" : "collected")}><span>수집완료</span><strong>{operationStatusRows.collected.length.toLocaleString()}건</strong><small>AdminPlus 발주·미결제</small></button>
-          <button type="button" onClick={() => setOperationMetricDetail(operationMetricDetail === "preparing" ? "" : "preparing")}><span>상품준비중</span><strong>{operationStatusRows.preparing.length.toLocaleString()}건</strong><small>목록 보기</small></button>
-          <button type="button" onClick={() => setOperationMetricDetail(operationMetricDetail === "shipping" ? "" : "shipping")}><span>배송중</span><strong>{operationStatusRows.shipping.length.toLocaleString()}건</strong><small>목록 보기</small></button>
-          <button type="button" onClick={() => setOperationMetricDetail(operationMetricDetail === "delivered" ? "" : "delivered")}><span>배송완료</span><strong>{operationStatusRows.delivered.length.toLocaleString()}건</strong><small>목록 보기</small></button>
+          <button type="button" disabled={!ready} onClick={() => setOperationMetricDetail(operationMetricDetail === "payment" ? "" : "payment")}><span>결제완료</span><strong>{tally(operationStatusRows.payment.length,"payment")}</strong><small>마켓 결제완료</small></button>
+          <button type="button" disabled={!ready} onClick={() => setOperationMetricDetail(operationMetricDetail === "collected" ? "" : "collected")}><span>수집완료</span><strong>{missing("collected")?"미확인":tally(operationStatusRows.collected.length,"collected")}</strong><small>AdminPlus 발주·미결제</small></button>
+          <button type="button" disabled={!ready} onClick={() => setOperationMetricDetail(operationMetricDetail === "preparing" ? "" : "preparing")}><span>상품준비중</span><strong>{tally(operationStatusRows.preparing.length,"preparing")}</strong><small>목록 보기</small></button>
+          <button type="button" disabled={!ready} onClick={() => setOperationMetricDetail(operationMetricDetail === "shipping" ? "" : "shipping")}><span>배송중</span><strong>{tally(operationStatusRows.shipping.length,"shipping")}</strong><small>목록 보기</small></button>
+          <button type="button" disabled={!ready} onClick={() => setOperationMetricDetail(operationMetricDetail === "delivered" ? "" : "delivered")}><span>배송완료</span><strong>{tally(operationStatusRows.delivered.length,"delivered")}</strong><small>목록 보기</small></button>
         </div>
         <div className="operation-control-metrics operation-watch-metrics">
           <button type="button" className={unresolvedAdminPlusWatchSaveFailures.length ? "metric-danger" : ""} onClick={() => { setActiveMenu("매핑관리"); setMappingWorkspaceView("adminplus"); }}>
@@ -16662,7 +16705,7 @@ ${summaryRows.join("\n")}
             <span>가격 변동 감지</span><strong>{recentOpenAdminPlusPriceAlerts.length.toLocaleString()}건</strong><small>{recentOpenAdminPlusPriceAlerts.length ? "가격 확인" : "정상"}</small>
           </button>
         </div>
-        {renderOperationMetricDetail()}
+        {operationMetricDetail&&missing(operationMetricDetail)?<p role="status">이 단계의 전체 목록을 확인하려면 현황을 새로고침하세요.</p>:renderOperationMetricDetail()}
         <details className="advanced-details operation-detail-section"><summary>주소 품질검사 · 차단 {addressQualityBlocked.length}건 / 주의 {addressQualityWarnings.length}건</summary><div className="advanced-details-body"><div className="operation-control-section"><div className="operation-section-head"><div><h3>주소 품질검사</h3><p className="muted">발주 전 주소 이상 여부를 별도 확인합니다.</p></div><button type="button" className="btn-download" disabled={!addressQualityIssues.length} onClick={exportAddressQualityReport}>검사결과 다운로드</button></div>{addressQualityIssues.length ? <DataTable headers={["등급", "채널", "주문번호", "수취인", "검사항목", "주소", "내용"]} rows={addressQualityIssues.slice(0,100).map((row) => [row.level,row.channel,row.orderNo,row.receiverName,row.item,row.address,row.detail])} /> : <p className="operation-empty">현재 주소 품질 문제가 없습니다.</p>}</div></div></details>
       </section>
     );
@@ -16723,7 +16766,7 @@ ${summaryRows.join("\n")}
       {activeMenu === "간편운영" && (
         <>
           <section className="soleDates">
-            <span>{apiOverviewMessage}</span>
+            
             <div className="dateActions">
               <label>시작일 <input type="date" value={orderApiFilter.startDate} onChange={(event) => { rollingOrderRangeEndRef.current = ""; setOrderApiFilter((prev) => ({ ...prev, startDate: event.target.value })); }} /></label>
               <span>~</span>
@@ -16731,9 +16774,10 @@ ${summaryRows.join("\n")}
               <button type="button" className="secondary" onClick={() => applyOrderDateRange(1)}>오늘</button>
               <button type="button" className="secondary" onClick={() => applyOrderDateRange(7)}>최근 7일</button>
               
-               <button type="button" className="btn-check" disabled={apiOverviewBusy} onClick={refreshOperationControl}>{apiOverviewBusy?"조회 중":"현황 새로고침"}</button>
+               <button type="button" className="btn-check" disabled={apiOverviewBusy||invalidRange} onClick={refreshOperationControl}>{apiOverviewBusy?"조회 중":"현황 새로고침"}</button>
             </div>
           </section>
+          {renderPulse()}
           <div className="soleTasks">
             <section><div><h2>주문 수집</h2><p>결제완료 주문을 조회한 뒤 수집할 주문을 선택하세요.</p></div>
               <button type="button" className="btn-api" disabled={orderSelectionBusy} onClick={previewSelectablePaymentOrders}>{orderSelectionBusy?"조회 중":"쿠팡·토스 주문 조회"}</button>
@@ -16952,30 +16996,7 @@ ${summaryRows.join("\n")}
         </section>
       )}
 
-      <details className="advanced-details channel-overview-details">
-            <summary>채널별 주문현황 보기</summary>
-            <div className="advanced-details-body">
-          <section className="metrics channel-operation-metrics">
-            <div>
-              <span>쿠팡 결제완료</span>
-              <strong>{apiOverviewCounts.coupangPayment.toLocaleString()}건</strong>
-            </div>
-            <div>
-              <span>토스 결제완료</span>
-              <strong>{apiOverviewCounts.tossPayment.toLocaleString()}건</strong>
-            </div>
-            <div>
-              <span>쿠팡 상품준비중</span>
-              <strong>{apiOverviewCounts.coupangPreparing.toLocaleString()}건</strong>
-            </div>
-            <div>
-              <span>토스 상품준비중</span>
-              <strong>{apiOverviewCounts.tossPreparing.toLocaleString()}건</strong>
-            </div>
-          </section>            </div>
-          </details>
-
-          {renderOperationControlPanel()}
+      {renderOperationControlPanel()}
         </>
       )}
 
