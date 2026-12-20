@@ -7801,7 +7801,7 @@ function App() {
           const preview = text.trim().replace(/\s+/g, " ").slice(0, 240);
           const message = `API 응답 JSON 파싱 실패: HTTP ${response.status} ${response.statusText} (${target}) / ${preview}`;
           failures.push(message);
-          if (isGatewayFailure(response.status, text)) continue;
+          if (!requestOptions?.noGatewayReplay && isGatewayFailure(response.status, text)) continue;
           throw new Error(message);
         }
       }
@@ -12246,19 +12246,62 @@ function App() {
     }
   }
 
-  async function deleteAdminPlusAccount(account: AdminPlusAccountStatusRow) {
-    if (adminplusCredentialBusy) return;
+  const deleteBox = useRef<HTMLDialogElement>(null);
+  const deleteKey = useRef<HTMLInputElement>(null);
+  const deleteLock = useRef(false);
+  const [deleteTarget,setDeleteTarget] = useState<AdminPlusAccountStatusRow|null>(null);
+  const [deleteNote,setDeleteNote] = useState("");
+  const [deleteDone,setDeleteDone] = useState(false);
+  function askAccountDelete(account: AdminPlusAccountStatusRow) {
+    if (adminplusCredentialBusy || deleteLock.current) return;
+    setDeleteTarget(account);
+    setDeleteNote("");
+    setDeleteDone(false);
+    if(deleteKey.current) deleteKey.current.value="";
+    deleteBox.current?.showModal();
+  }
+  async function deleteAdminPlusAccount() {
+    const account=deleteTarget;
+    if (!account || adminplusCredentialBusy || deleteLock.current || deleteDone) return;
+    const token=deleteKey.current?.value.trim() || credentialAdminToken.trim();
+    if (!token) {
+      setDeleteNote("관리 토큰을 입력하세요. 삭제 요청은 전송되지 않았습니다.");
+      deleteKey.current?.focus();
+      return;
+    }
+    const same=adminplusAccounts.filter(a=>a.id===account.id);
+    if (!account.id || same.length!==1 || same[0].label!==account.label || same[0].vendorName!==account.vendorName) {
+      setDeleteNote("계정 정보가 변경되었습니다. 목록을 새로 확인하세요.");return;
+    }
+    deleteLock.current=true;
+    setAdminplusCredentialBusy(true);
+    setDeleteDone(true);
+    setDeleteNote("삭제 요청을 처리하고 있습니다…");
+    if(deleteKey.current) deleteKey.current.value="";
+    const opts={secureWorkerOnly:true,noGatewayReplay:true};
     try {
-      const token = requiredCredentialAdminToken();
-      if (!window.confirm(`${account.label} 인증정보를 Ncloud에서 삭제할까요? 자동발주/송장회수도 중단됩니다.`)) return;
-      setAdminplusCredentialBusy(true);
-      const result = await callApi("/api/admin/adminplus-credentials/delete", { id: account.id }, { authorizationToken: token, secureWorkerOnly: true });
-      setAdminplusCredentialMessage(result.message || "계정을 삭제했습니다.");
-      setAdminplusAccounts((prev) => prev.filter((row) => row.id !== account.id));
-      setAdminplusAutomation((prev) => normalizeAdminPlusAutomation({ ...prev, accountRules: prev.accountRules.filter((row) => row.accountId !== account.id) }));
-    } catch (error) {
-      setAdminplusCredentialMessage(`어드민플러스 계정 삭제 실패: ${String(error)}`);
+      const result=await callApi("/api/admin/adminplus-credentials/delete",{id:account.id},{...opts,authorizationToken:token});
+      if(result?.ok!==true) {setDeleteNote("서버에서 삭제를 승인하지 않았습니다. 관리 토큰과 계정 설정을 확인하세요.");return;}
+      setDeleteNote("서버의 계정 목록을 다시 확인하고 있습니다…");
+      const check=await callApi("/api/integrations/adminplus/accounts/status",{testTokens:false},opts);
+      const rows=check?.summary?.rows as unknown as AdminPlusAccountStatusRow[];
+      if(check?.ok!==true || !Array.isArray(rows) || rows.some(r=>!r?.id) ||
+        adminplusAccounts.some(a=>a.id!==account.id&&!rows.some(r=>r.id===a.id))) throw Error("unverified");
+      if(rows.some(r=>r.id===account.id)) {
+        setDeleteNote("서버 목록에 계정이 남아 있습니다. 삭제 완료를 확인할 수 없습니다.");return;
+      }
+      setAdminplusAccounts(prev=>prev.filter(row=>row.id!==account.id));
+      setAdminplusAutomation(prev=>normalizeAdminPlusAutomation({...prev,accountRules:prev.accountRules.filter(row=>row.accountId!==account.id)}));
+      if(adminplusAccountId===account.id) resetAdminPlusCredentialDraft();
+      const msg=account.label+" API 연결 삭제를 확인했습니다.";
+      setAdminplusCredentialMessage(msg);
+      setDeleteNote(msg);
+    } catch(error) {
+      setDeleteNote(/401|403|unauthorized|forbidden|관리 토큰/.test(String(error)) ?
+        "관리 권한을 확인할 수 없습니다. 운영 서버의 관리 토큰을 확인하세요." :
+        "삭제 결과를 확인하지 못했습니다. 재시도 전에 전체 연결·만료 확인으로 목록을 확인하세요.");
     } finally {
+      deleteLock.current=false;
       setAdminplusCredentialBusy(false);
     }
   }
@@ -18822,6 +18865,23 @@ ${summaryRows.join("\n")}
           </section>
 
           <section className="credential-management-card adminplus-credential-card">
+            <dialog className="apDeleteBox" ref={deleteBox} aria-labelledby="deleteTitle"
+              onCancel={e=>{if(deleteLock.current)e.preventDefault()}}
+              onClose={()=>{if(deleteKey.current)deleteKey.current.value="";setDeleteTarget(null)}}>
+              <h2 id="deleteTitle">{deleteTarget?.label} API 연결 삭제</h2>
+              {!deleteDone && <>
+                <p>이 앱에서 해당 계정의 인증정보를 삭제하면 이 연결을 통한 자동발주와 송장 회수가 중단됩니다. 도매처 회원 계정은 유지됩니다.</p>
+                <label>운영 서버 관리 토큰
+                <input type="password" ref={deleteKey} autoComplete="off" placeholder={credentialAdminToken.trim()?"기존 관리 토큰 사용 · 변경 시 입력":"관리 토큰 입력"}/></label>
+                <p>도매처 비밀번호나 업체별 API 키는 입력하지 마세요.</p>
+              </>}
+              <div role="status" aria-live="polite">{deleteNote}</div>
+              <div className="deleteDecisions">
+                <button type="button" disabled={adminplusCredentialBusy} onClick={()=>deleteBox.current?.close()}>{deleteDone?"닫기":"취소"}</button>
+                {!deleteDone&&<button type="button" className="danger" disabled={adminplusCredentialBusy} onClick={()=>void deleteAdminPlusAccount()}>연결 삭제 확정</button>}
+              </div>
+            </dialog>
+
             <div className="panel-head compact-panel-head">
               <div>
                 <h2>어드민플러스 셀러 API 다계정 관리</h2>
@@ -18846,7 +18906,7 @@ ${summaryRows.join("\n")}
                           <td>{rule?.enabled === false ? "중지" : "사용"}</td>
                           <td className="actions-cell">
                             <button type="button" className="btn-check" onClick={() => editAdminPlusAccount(account)}>수정</button>
-                            <button type="button" className="danger" disabled={adminplusCredentialBusy} onClick={() => void deleteAdminPlusAccount(account)}>삭제</button>
+                            <button type="button" className="danger" disabled={adminplusCredentialBusy} onClick={() => askAccountDelete(account)}>삭제</button>
                           </td>
                         </tr>
                       );

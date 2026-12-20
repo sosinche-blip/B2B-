@@ -134,3 +134,14 @@ body:has(main.sole){background:#f3f6f9!important;margin:0}
 .vendorAccounts span{color:#32445a;background:white}
 .vendorDesk p,.vendorDesk small{color:#486077;font-size:1em;line-height:1.65;word-break:keep-all}
 @media(max-width:580px){.vendorStats{grid-template-columns:1fr 1fr}.vendorLinks a{padding:8px}.vendorDesk>section{padding:14px}}
+
+#root dialog.apDeleteBox{width:min(440px,92vw);box-sizing:border-box;max-height:90vh;overflow:auto;margin:auto;padding:24px;color:#142d40;background:white;border:0;border-radius:18px;font-size:16px;line-height:1.6}
+#root dialog.apDeleteBox:not([open]){display:none}
+.apDeleteBox::backdrop{background:#08283999}
+#root .apDeleteBox h2{font-size:21px;margin:0}
+#root .apDeleteBox p{font-size:15px;margin:12px 0;color:#46586a}
+#root .apDeleteBox input{width:100%;box-sizing:border-box;margin-top:6px;padding:10px;border:1px solid #9cadbc;border-radius:8px}
+#root .apDeleteBox [role=status]{font-weight:700;color:#164b61}
+#root .apDeleteBox .deleteDecisions{display:flex;gap:10px;justify-content:flex-end;margin-top:20px;flex-wrap:wrap}
+#root .apDeleteBox button{width:auto;padding:10px 14px;background:#eaf0f6;color:#153849}
+#root .apDeleteBox button.danger{background:#bd2727;color:white}
