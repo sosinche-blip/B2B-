@@ -217,3 +217,18 @@ body:has(main.sole){background:#f3f6f9!important;margin:0}
 
 #root .parcelReview .parcelMarket:not(:empty){display:flex;gap:12px;flex-wrap:wrap;align-items:center;padding:12px 14px;margin-bottom:10px;border:1px solid #c9dfeb;border-radius:12px;background:#f1f8ff;color:#193448}
 #root .parcelReview .parcelMarket strong{color:#125487}
+
+
+#root .deskAssistant{background:white;color:#102f40;border:1px solid #d7e6ea;border-radius:20px;padding:clamp(16px,3vw,30px);margin:0 0 16px;display:grid;gap:16px}
+#root .deskAssistant .deskTop,#root .deskAssistant .deskChips{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+#root .deskTop h2{font-size:1.35em;margin:0 auto 0 0}
+#root .deskTop span,#root .deskAssistant small{color:#456074;font-size:.94em}
+#root .deskAssistant form{display:flex;gap:8px}
+#root .deskAssistant input{flex:1;min-width:0;padding:12px;border:1px solid #9fbcc6;border-radius:10px;font-size:1em}
+#root .deskAssistant button{background:#eaf5f5;color:#085859;border:1px solid #c4e3de;padding:10px 15px;border-radius:12px;font-weight:700;min-height:44px}
+#root .deskAssistant form button,#root .deskAnswer button{background:#086763;color:white}
+#root .deskAssistant button:disabled{opacity:.55}
+#root .deskAnswer{white-space:pre-line;line-height:1.7;padding:16px;background:#f1f6fa;border-radius:12px}
+#root .deskAnswer button{display:block;margin-top:10px}
+#root .parcelReview .deskLogin{display:flex;align-items:center;gap:9px;flex-wrap:wrap;font-weight:600;margin:0 0 14px;color:#114e51}
+#root .deskLogin input{width:20px;height:20px;accent-color:#00675e}

@@ -9,7 +9,7 @@ import { createXlsxBlob, readSpreadsheetRows } from "./utils/spreadsheet";
 import { joinAddressParts } from "./utils/address";
 
 type Channel = "쿠팡" | "토스";
-type MenuKey = "도매처" | "간편운영" | "매핑관리" | "쿠폰관리" | "스케줄러" | "운영설정";
+type MenuKey = "업무비서" | "도매처" | "간편운영" | "매핑관리" | "쿠폰관리" | "스케줄러" | "운영설정";
 type MappingWorkspaceView = "mapping" | "adminplus" | "catalogSearch" | "forms" | "purchase";
 type MatchStatus = "매칭완료" | "미매핑";
 type InvoiceStatus = "등록준비" | "확인필요" | "송장입력완료(업로드제외)";
@@ -1218,7 +1218,7 @@ function WatchControls({w,query,busy}:{w:SupplierWatch;query?:string;busy?:boole
  return <div className="watchTools">
  {query!==undefined&&<p>시작하면 지금 한 번, 이후 1시간마다 조회합니다. 초록청년 외에는 시작할 때 입력한 검색어를 사용합니다. 탭을 닫거나 새로고침하면 중지됩니다.</p>}
  {(["cz","flow","mont","wall"] as const).map(s=>w.jobs[s]?<button key={s} type="button" data-watch-shop={s} data-stop="yes">{shopLabel(s)} {w.jobs[s]} · 중지</button>:query!==undefined?<button key={s} type="button" disabled={!w.ready||busy||(!query&&s!=="flow")||Object.values(w.jobs).some(x=>x?.endsWith("조회 중"))} data-watch-shop={s}>{shopLabel(s)} 자동 조회 시작</button>:null)}
- <p role="status">{!w.ready?"통합 조회 2.5.1을 다시 로드하세요. ":null}{w.notice} · 로그인 업체 미확인 변동 {w.book.events.filter(x=>!x.seen).length}건 · 매칭·가격 감시에서 확인</p></div>
+ <p role="status">{!w.ready?"통합 조회 2.6.0을 다시 로드하세요. ":null}{w.notice} · 로그인 업체 미확인 변동 {w.book.events.filter(x=>!x.seen).length}건 · 매칭·가격 감시에서 확인</p></div>
 }
 function watchMoney(n:number){return Number.isFinite(n)?n.toLocaleString("ko-KR")+"원":"—"}
 function watchDiff(a:number,b:number){
@@ -1429,7 +1429,7 @@ function ShopPrices({query,w,apiRows,apiBusy,apiMessage,only,setOnly,search,chan
    <button type="button" disabled={waiting} onClick={clear}>초기화</button>
   </form>
   <label className="jointCheck"><input type="checkbox" checked={only} disabled={waiting} onChange={e=>{setOnly(e.target.checked);submit("");choose("전체")}}/> API 판매 중 · 재고 무제한만 보기</label>
-  {!ready&&<p>로그인 업체를 함께 검색하려면 Chrome 통합 조회 2.5.1을 켜고 새로고침하세요.</p>}
+  {!ready&&<p>로그인 업체를 함께 검색하려면 Chrome 통합 조회 2.6.0을 켜고 새로고침하세요.</p>}
   {submitted&&<p>API · {apiMessage}</p>}
   {apiBusy&&<button type="button" onClick={stopApi}>남은 API 조회 중지 · 받은 결과 유지</button>}
   {submitted&&ready&&<div className="liveSources" role="status">{shops.map(s=><div key={s}><strong>{shopLabel(s)}</strong> {notes[s]||"조회 중…"}</div>)}</div>}
@@ -1540,6 +1540,64 @@ function parcelMarketRows(result:ApiResult,channel:Channel){
  return rows
 }
 type ParcelSource={load:(c:Channel,signal:AbortSignal)=>Promise<OrderRow[]>}
+function deskIntent(input:string){
+ const q=input.trim().replace(/\s+/g," ")
+ if(/결제|발주|등록|저장|삭제|취소|변경|수정|전송|실행|발행|업로드|주문해|주문 해|비밀번호|토큰/.test(q))return {action:"blocked"}
+ if(/^(오늘 |오늘의 )?(주문|상품준비중|준비중)( 현황| 주문)?( 조회| 확인| 보여| 알려)?(해|해줘|해 줘|줘| 줘)?$/.test(q))return {action:"orders"}
+ if(/송장|운송장|배송조회|배송 조회/.test(q))return {action:"shipment"}
+ if(/로그인|로그아웃|최고집 연결/.test(q))return {action:"login"}
+ if(/가격 변동|가격변동|가격 감시|품절|변동 확인/.test(q))return {action:"watch"}
+ const keyword=q.match(/^(?:상품 )?(.+?)\s*(?:검색|찾아)(?:해줘|해 줘|줘| 줘)?$/)?.[1]?.trim()
+ if(keyword&&/^[가-힣a-zA-Z0-9 .()_-]{1,35}$/.test(keyword))return {action:"search",keyword}
+ return {action:"unknown"}
+}
+function DeskAssistant({load,open,alerts,unread}:{load:ParcelSource["load"],open:(key:string,word?:string)=>void,alerts:number,unread:number}){
+ const [q,setQ]=useState(""),[reply,setReply]=useState("원하는 업무를 선택하거나 아래에 입력하세요."),[next,setNext]=useState(""),[word,setWord]=useState(""),[busy,setBusy]=useState(false)
+ const active=useRef<AbortController|null>(null)
+ useEffect(()=>()=>{active.current?.abort();active.current=null},[])
+ async function ask(value:string){
+  if(active.current)return
+  const intent=deskIntent(value)
+  setNext("");setWord("");setQ("")
+  if(intent.action==="blocked"){setReply("조회 전용입니다. 주문·결제·등록이나 설정 변경은 실행하지 않습니다.");return}
+  if(intent.action==="unknown"){setReply("‘상품준비중 조회’, ‘곱창김 검색’, ‘가격 변동’, ‘송장 확인’처럼 입력하세요.");return}
+  if(intent.action==="orders"){
+   const ctl=new AbortController();active.current=ctl;setBusy(true)
+   setReply("쿠팡과 토스에서 상품준비중 주문을 확인하고 있습니다.")
+   const timeout=window.setTimeout(()=>ctl.abort(),70000)
+   try{
+    const answers=await Promise.all((["쿠팡","토스"] as Channel[]).map(async c=>{
+     try{
+      const list=await load(c,ctl.signal)
+      const prep=list.filter(x=>isPreparingStatus(c,x.orderStatus))
+      const tracked=prep.filter(x=>!!orderTrackingText(x)).length
+      return c+" · 상품준비중 "+prep.length+"행, 송장 표시 "+tracked+"행"+(prep.length!==list.length?" · 상태 확인 필요 "+(list.length-prep.length)+"행":"")
+     }catch{return c+" · 조회 미완료"}
+    }))
+    if(active.current===ctl)setReply(["최근 7일 조회 결과",...answers].join("\n"))
+   }finally{window.clearTimeout(timeout);if(active.current===ctl){active.current=null;setBusy(false)}}
+   return
+  }
+  if(intent.action==="watch")setReply("앱에 표시된 미확인 변동\nAdminPlus "+alerts+"건 · 로그인 업체 "+unread+"건")
+  if(intent.action==="search"){setWord(intent.keyword||"");setReply("‘"+intent.keyword+"’ 검색을 준비했습니다. 상품 검색 화면에서 검색을 눌러 주세요.")}
+  if(intent.action==="login")setReply("최고집만 확인하려면 도매처 관리에서 ‘최고집 현황 조회’를 누르세요. 송장 조회와 함께 확인하려면 아래에서 1회 재로그인을 선택하세요.")
+  if(intent.action==="shipment")setReply("아래 ‘상품준비중 주문·송장 대조’를 누르면 판매처 2곳과 도매처 4곳을 함께 조회합니다.")
+  setNext(intent.action)
+ }
+ return <section className="deskAssistant">
+  <div className="deskTop"><h2>무엇을 확인할까요?</h2><span>조회 전용 · 기본 명령</span></div>
+  <div className="deskChips">{["상품준비중 조회","송장 확인","가격 변동","최고집 로그인"].map(v=><button type="button" disabled={busy} key={v} onClick={()=>void ask(v)}>{v}</button>)}</div>
+  <form onSubmit={e=>{e.preventDefault();void ask(q)}}>
+    <input aria-label="업무 입력" maxLength={60} autoComplete="off" placeholder="예) 곱창김 검색" value={q} onChange={e=>setQ(e.target.value)}/>
+    <button type="submit" disabled={busy||!q.trim()}>확인</button>
+  </form>
+  <div role="status" className="deskAnswer">{reply}
+    {["watch","search","login"].includes(next)&&<button type="button" onClick={()=>open(next,word)}>{next==="watch"?"가격 감시 열기":next==="search"?"상품 검색 열기":"도매처 관리 열기"} ↗</button>}
+  </div>
+  <small>입력한 문장은 이 화면에서만 처리합니다. 비밀번호나 고객 정보는 입력하지 마세요.</small>
+ </section>
+}
+
 function ParcelReview(props:ParcelProps&ParcelSource){
  const [market,setMarket]=useState<(OrderRow[]|null)[]>([]),[loading,setLoading]=useState(false)
  const controller=useRef<AbortController|null>(null)
@@ -1551,7 +1609,7 @@ function ParcelReview(props:ParcelProps&ParcelSource){
  const [notes,setNotes]=useState<string[]>([]),[msg,setMsg]=useState(""),[filter,setFilter]=useState("전체"),[query,setQuery]=useState(""),[limit,setLimit]=useState(20),[show,setShow]=useState(false)
  const id=useRef(crypto.randomUUID()),timer=useRef(0),waiting=useRef(false)
  useEffect(()=>{
-  function check(){setReady(document.documentElement.dataset.sosincheParcel==="251")}
+  function check(){setReady(document.documentElement.dataset.sosincheParcel==="260")}
   function finish(){
    window.clearTimeout(timer.current);waiting.current=false;setBusy(false);id.current=crypto.randomUUID()
   }
@@ -1563,15 +1621,16 @@ function ParcelReview(props:ParcelProps&ParcelSource){
     const d=JSON.parse(text)
     if(d?.id!==id.current)return
     finish()
-    if(!d.result||d.result.error){setMsg(d.result?.error==="busy"?"다른 조회가 진행 중입니다.":"확장 프로그램을 다시 로드하세요.");return}
+    if(!d.result||d.result.error){setMsg(d.result?.error==="busy"?"다른 조회가 끝나면 다시 시도하세요.":"확장 프로그램을 다시 로드하세요.");return}
     const list:ParcelRow[]=[]
     const labels=parcelShops.map(shop=>{
      const data=d.result[shop]
+     if(shop==="cz"&&data?.error)return ({login:"직접 로그인 필요",account:"소신채 계정 확인",unconfirmed:"재로그인 미확인",interrupted:"탭 변경으로 중단"} as Record<string,string>)[data.error]||"화면 확인 필요"
      if(!Array.isArray(data?.rows)||data.rows.length>1500)return data?.error==="login"?"로그인 확인":data?.error==="interrupted"?"탭 변경으로 중단":"계정·화면 확인"
      const valid=data.rows.filter((x:any)=>x&&["id","market","status","track","carrier"].every(k=>typeof x[k]==="string"&&x[k].length<=45)&&/^[A-Za-z0-9_-]{6,45}$/.test(x.id)&&/^(?:[A-Za-z0-9_-]{6,45})?$/.test(x.market)&&/^(?:\d{7,22})?$/.test(x.track)&&typeof x.unclear==="boolean")
      for(const {id,market,status,track,carrier,unclear} of valid)list.push({shop,id,market,status,track,carrier,unclear})
      const skip=(Number(data.skipped)||0)+data.rows.length-valid.length
-     return valid.length+"행 · 송장 "+valid.filter((r:any)=>r.track).length+(skip?" · 미확인 "+skip:"")
+     return (shop==="cz"?(data.session==="relogin"?"재로그인 성공 · ":"기존 로그인 · "):"")+valid.length+"행 · 송장 "+valid.filter((r:any)=>r.track).length+(skip?" · 미확인 "+skip:"")
     })
     setRows(list);setNotes(labels);setMsg(new Date().toLocaleTimeString("ko-KR",{timeZone:"Asia/Seoul"})+" KST 도매처 조회 종료")
    }catch{finish();setMsg("응답을 확인할 수 없습니다.")}
@@ -1600,14 +1659,16 @@ function ParcelReview(props:ParcelProps&ParcelSource){
   timer.current=window.setTimeout(()=>{waiting.current=false;id.current=crypto.randomUUID();setBusy(false);setMsg("응답 시간이 초과됐습니다. 로그인과 확장 연결을 확인하세요.")},95000)
  }
  return <section className="panel parcelReview">
+  <label className="deskLogin"><input type="checkbox" key={id.current} data-request={id.current} id="parcelConsent" disabled={pending||!ready}/>이번 대조에서 최고집 로그인 만료 시 Chrome 자동완성으로 1회 재로그인</label>
   <div className="prLine"><h3>도매처 송장 대조</h3><button type="button" id="shipmentRead" data-request={id.current} disabled={pending||!ready} onClick={start}>{pending?"조회 중…":"상품준비중 주문·송장 대조"}</button></div>
   <p>쿠팡·토스 최근 7일 상품준비중 주문을 함께 조회합니다. 최고집·초록청년은 첫 목록, 몬딱제주는 최근 180일 첫 목록, 월억도전은 최대 5건입니다.</p>
-  <p role="status">{!ready?"Chrome 통합 조회 2.5.1을 다시 로드하세요.":msg}</p>
+  <p role="status">{!ready?"Chrome 통합 조회 2.6.0을 다시 로드하세요.":msg}</p>
   <div className="parcelMarket" role="status">
    {loading?"쿠팡·토스 조회 중…":market.map((list,i)=><strong key={i}>{i?"토스":"쿠팡"} · {list===null?"조회 미완료":list.length+"행"}</strong>)}
    {!!market.length&&(!complete?"판매처 조회가 불완전해 후보 판정을 보류했습니다.":!source.length?"조회 기간에 상품준비중 주문이 없습니다.":null)}
   </div>
   {notes.length>0&&<div className="prStats">{parcelShops.map((s,i)=><div key={s}><strong>{shopLabel(s)}</strong>{notes[i]}</div>)}</div>}
+  {notes[0]&& !notes[0].includes("행 · 송장")&&<p>최고집에서 소신채 계정을 확인한 뒤 다시 대조하세요. <a href="https://partner.choigozip.co.kr/" target="_blank" rel="noopener noreferrer">최고집 열기 ↗</a></p>}
   <p>미등록 후보는 주문번호가 일치하고 판매처 응답에 송장이 없는 행입니다. 등록 전 상품·옵션과 실제 배송 상태를 확인하세요. 자동 등록은 하지 않습니다. 메뉴를 나가면 결과가 지워집니다.</p>
   {rows.length>0&&<>
    <div className="prLine">{["전체","미등록 후보","중복·기존","확인 필요","대조 제외"].map(f=><button type="button" key={f} aria-pressed={filter===f} onClick={()=>{setFilter(f);setLimit(20)}}>{f} {f==="전체"?all.length:all.filter(x=>x.group===f).length}</button>)}
@@ -1667,6 +1728,7 @@ function VendorReadOnly({accounts,busy,openSettings}:{accounts:AdminPlusAccountS
 
 const taskMenu: {page:MenuKey; view?:MappingWorkspaceView; name:string; icon:string; group?:string}[]=[
  {page:"간편운영",name:"오늘 운영",icon:"M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z"},
+ {page:"업무비서",name:"업무비서",icon:"M3 4h18v13H9l-6 4z M7 9h10 M7 13h6"},
  {page:"매핑관리",view:"catalogSearch",name:"상품 검색",group:"상품 연결",icon:"M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0 M16 16l6 6"},
  {page:"매핑관리",view:"mapping",name:"엑셀 매핑",icon:"M3 3h18v18H3z M3 9h18 M3 15h18 M10 9v12"},
  {page:"매핑관리",view:"adminplus",name:"매칭·가격 감시",icon:"M9 14l6-6 M8 9l-4 4a5 5 0 0 0 7 7l4-4 M16 15l4-4a5 5 0 0 0-7-7l-4 4"},
@@ -17238,7 +17300,15 @@ ${summaryRows.join("\n")}
         </section>
       )}
 
-      {activeMenu==="도매처" && <ParcelReview load={loadParcelMarket} orders={orders} invoices={invoiceRecords} history={purchaseHistory}/>}
+      {activeMenu==="업무비서" && <DeskAssistant load={loadParcelMarket} alerts={openAdminPlusPriceAlerts.length} unread={supplierWatch.book.events.filter(x=>!x.seen).length}
+       open={(key,word)=>{
+        if(key==="login")setActiveMenu("도매처")
+        else if(key==="watch")openMappingWorkspace("adminplus")
+        else if(key==="search"&&word&&!adminplusGlobalSearchBusy){setAdminplusGlobalSearchQuery(word);setAdminplusGlobalSearchRows([]);setAdminplusGlobalSearchMessage("");openMappingWorkspace("catalogSearch")}
+        else setMessage("기존 상품 검색이 끝나면 다시 열어 주세요.")
+        window.scrollTo(0,0)
+       }}/>}
+      {(activeMenu==="업무비서"||activeMenu==="도매처") && <ParcelReview load={loadParcelMarket} orders={orders} invoices={invoiceRecords} history={purchaseHistory}/>}
       {activeMenu==="도매처" && <VendorReadOnly accounts={adminplusAccounts} busy={adminplusCredentialBusy} openSettings={()=>{setActiveMenu("운영설정");window.scrollTo(0,0)}}/>}
       {activeMenu === "간편운영" && (
         <>
