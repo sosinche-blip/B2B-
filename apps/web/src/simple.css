@@ -264,3 +264,15 @@ body:has(main.sole){background:#f3f6f9!important;margin:0}
 #root .deskRecent{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:12px 0}
 #root .deskRecent button{padding:10px;border:1px solid #a7cdce;background:#eff8fa;color:#114a53;border-radius:10px}
 @media(max-width:520px){#root .deskProfit .dealFields{grid-template-columns:1fr 1fr}#root .deskProfit .dealFields label:first-child{grid-column:1/-1}}
+
+#root .dealDefaults{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0}
+#root .dealDefaults button{padding:9px 12px;font-size:.93em;border-radius:10px}
+#root .dealDefaults button+button{background:#e9f1f4;color:#214158}
+#root .dealDefaults input{width:74px;min-height:40px;border-radius:8px;padding:7px;border:1px solid #96b9bb;background:white}
+#root .dealGoals{display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px 10px;align-items:center;padding:12px 4px;font-variant-numeric:tabular-nums;font-size:.95em}
+#root .dealGoals>*{min-width:0;overflow-wrap:anywhere;text-align:right}
+#root .dealGoals>*:nth-child(3n+1){text-align:left}
+#root .dealGoals b{font-size:.94em;color:#315669}
+#root .dealAlert{background:#edf6f7;color:#12595b;padding:10px;border-radius:10px;font-size:.92em;line-height:1.55;margin:6px 0}
+#root .dealAlert[data-red=yes],#root .dealAlert[data-red=yes] strong{background:#fff0e6;color:#a12b14}
+#root .deskProfit .dealNotice{color:#084d49;font-weight:600}

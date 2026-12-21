@@ -1359,7 +1359,7 @@ function SupplierMonitor({w,alerts,cp,ts,maps}:{w:SupplierWatch;alerts:AdminPlus
 type PriceItem={name:string;option:string;price:number;status:string};
 type ShopPrice={rows:PriceItem[];at:string;query:string;partial:boolean;products:number;total:number};
 const priceMemory:Partial<Record<WatchShop,ShopPrice>>={};
-type DeskLine={shop:string,name:string,option:string,price:number,status:string,info:string}
+type DeskLine={vendor?:string,product?:string,spec?:string,shop:string,name:string,option:string,price:number,status:string,info:string}
 function deskIncludes(x:DeskLine,value:string){
  const norm=(s:string)=>s.toLowerCase().replace(/(\d)\s*(장|매)(?![가-힣])/g,"$1매").replace(/(\d)\s+(kg|g|ml|l|개|팩|박스|봉)/g,"$1$2")
  const hay=norm([x.info,x.name,x.option,x.shop].join(" "))
@@ -1398,12 +1398,72 @@ function dealWinners(items:{cost:number|null,ok:boolean}[],sale:string,rate:stri
  const result=dealNet(best,sale,rate)
  return result&&result.net>0?items.flatMap((x,i)=>x.cost===best?[i]:[]):[]
 }
+const dealPrefix="sosinche.deal.1."
+const dealRates=["쿠팡","토스"] as const
+function dealVendor(x:DeskLine){
+ return x.shop==="API"?(x.vendor?JSON.stringify(["API",x.vendor]):""):JSON.stringify(["web",x.shop])
+}
+function dealKey(x:DeskLine){
+ const vendor=dealVendor(x)
+ if(!vendor||!x.product)return ""
+ return JSON.stringify([vendor,x.product,x.name,x.spec??x.option])
+}
+function dealRead(key:string){
+ try{return JSON.parse(localStorage.getItem(dealPrefix+key)||"null")}catch{return null}
+}
+function dealWrite(key:string,data:unknown){
+ try{
+  if(data===null)localStorage.removeItem(dealPrefix+key)
+  else localStorage.setItem(dealPrefix+key,JSON.stringify(data))
+  window.dispatchEvent(new Event("dealSaved"))
+  return true
+ }catch{return false}
+}
+function dealSavedNumber(v:unknown,rate=false){return typeof v==="string"&&wonField(v,rate)!==null?v:""}
+function dealDelivery(x:DeskLine){
+ const vendor=dealVendor(x)
+ return vendor?dealSavedNumber(dealRead("ship"+vendor)):""
+}
+function dealTarget(cost:number|null,rate:string,margin:number){
+ const r=wonField(rate,true)
+ if(cost===null||r===null||cost<=0||!Number.isInteger(margin)||margin<0||margin>100)return null
+ const left=10000-Math.round(r*100)-margin*100
+ if(left<=0)return null
+ // 100원 단위 판매가에서 원 단위 수수료 반올림을 포함해 목표를 만족하는 첫 가격
+ const units=Math.max(1,Math.ceil((cost*100-49)/left))
+ if(units>9999999)return null
+ return units*100
+}
+function savedDeal(x:DeskLine){
+ const key=dealKey(x)
+ if(!key)return null
+ const a=dealRead("base"+key)
+ if(!a||!Number.isSafeInteger(a.price)||a.price<=0||!wonField(dealSavedNumber(a.sale))||!dealSavedNumber(a.quantity)||!dealSavedNumber(a.delivery)||!dealSavedNumber(a.extra))return null
+ const entry={quantity:a.quantity,delivery:a.delivery,extra:a.extra,confirmed:false}
+ const old=dealCost(a.price,entry),now=dealCost(x.price,entry)
+ if(old===null||now===null)return null
+ const rates=[dealSavedNumber(a.cp,true),dealSavedNumber(a.ts,true)]
+ const values=rates.map(rate=>dealNet(now,a.sale,rate))
+ if(!values.some(Boolean))return null
+ return {entry,values,rates,sale:String(a.sale),price:Number(a.price),diff:old-now,loss:values.some(v=>v&&v.net<0)}
+}
+function DealAlert({record}:{record:NonNullable<ReturnType<typeof savedDeal>>}){
+ return <div className="dealAlert" data-red={record.loss?"yes":"no"}>
+  <strong>{record.loss?"적자 예상 · ":""}기준 공급가 {watchMoney(record.price)} → 이익 {record.diff===0?"변동 없음":(record.diff>0?"+":"")+watchMoney(record.diff)}</strong>
+  <div>저장 판매가 {watchMoney(wonField(record.sale)!)} · {record.values.map((v,i)=>v?dealRates[i]+" "+watchMoney(v.net):"").filter(Boolean).join(" / ")}</div>
+ </div>
+}
+
 function DeskProfit({selected,remove}:{selected:[string,DeskLine][],remove:(k:string)=>void}){
  const [draft,put]=useState<Record<string,DealInput>>({})
- const [sale,price]=useState(""),[cp,cpRate]=useState(""),[ts,tsRate]=useState("")
+ const [sale,price]=useState(""),[cp,cpRate]=useState(()=>dealSavedNumber(dealRead("rates")?.cp,true)),[ts,tsRate]=useState(()=>dealSavedNumber(dealRead("rates")?.ts,true))
+ const [notice,say]=useState(""),[goal,setGoal]=useState("10")
+ const targets=[...new Set([3,10,15,...(/^\d{1,2}$/.test(goal)?[Number(goal)]:[])])].sort((a,b)=>a-b)
+ const store=(key:string,v:unknown,label:string)=>say(dealWrite(key,v)?label:"브라우저 저장 공간을 확인하세요. 저장에 실패했습니다.")
+ const ratesValid=(!cp||wonField(cp,true)!==null)&&(!ts||wonField(ts,true)!==null)&&!!(cp||ts)
  const money=(label:string,v:string,update:(s:string)=>void,rate=false,placeholder="입력")=><label>{label}<input type="text" inputMode={rate?"decimal":"numeric"} value={v} placeholder={placeholder} onChange={e=>update(e.target.value)} aria-invalid={v!==""&&wonField(v,rate)===null}/></label>
  const items=selected.map(([id,x])=>{
-  const entry=draft[id]||blankDeal
+  const entry=draft[id]||{...blankDeal,delivery:dealDelivery(x)}
   const stopped=/품절|판매\s*중지|판매\s*종료|판매\s*중단|sold.?out|inactive|out.of.stock/i.test(x.status.replace(/품절 표시 없음/g,""))
   return {id,x,entry,cost:dealCost(x.price,entry),ok:entry.confirmed&&!stopped,stopped}
  })
@@ -1411,20 +1471,43 @@ function DeskProfit({selected,remove}:{selected:[string,DeskLine][],remove:(k:st
  return <div className="deskProfit">
   <p>같은 상품을 고객에게 한 번 배송하는 기준으로 맞춰 주세요. 100매와 100장은 함께 검색됩니다. 묶음 수와 등급은 따로 확인하세요.</p>
   <div className="dealFields">{money("할인 후 판매가 (원)",sale,price)}{money("쿠팡 총수수료 (%)",cp,cpRate,true)}{money("토스 총수수료 (%)",ts,tsRate,true)}</div>
+  <div className="dealDefaults">
+   <button type="button" disabled={!ratesValid} onClick={()=>store("rates",{cp,ts},"현재 수수료를 이 브라우저에 저장했습니다. 빈 채널은 다음에 직접 입력하세요.")}>수수료 기본값 저장</button>
+   <button type="button" onClick={()=>{if(dealWrite("rates",null)){cpRate("");tsRate("");say("수수료 기본값을 지웠습니다.")}else say("삭제 실패")}}>수수료 초기화</button>
+   <label>추가 목표 (%) <input inputMode="numeric" value={goal} maxLength={2} placeholder="0~99" onChange={e=>{if(/^\d{0,2}$/.test(e.target.value))setGoal(e.target.value)}}/></label>
+  </div>
+  <p>기본 목표는 진입 3%, 목표 10%, 안정 15%입니다. 할인 후 판매가를 100원 단위로 계산합니다. 요율이 없거나 목표를 달성할 수 없으면 —로 표시합니다.</p>
+  <p>이 브라우저에만 저장됩니다. 공용 PC에서는 저장하지 마세요. 배송비는 업체 기본값이며 상품별로 바꿀 수 있습니다.</p>
+  <p className="dealNotice" role="status">{notice}</p>
   <p>두 채널에 같은 판매가를 적용합니다. 판매·결제 등 합산 요율을 입력하세요. 예상 이익은 판매가에서 수수료와 총원가를 뺀 금액입니다. 별도 비용은 기타비에 반영하세요.</p>
   <div className="dealGrid">
    {items.map(({id,x,entry,cost,stopped},i)=>{
     const set=(patch:Partial<DealInput>)=>put(prev=>({...prev,[id]:{...entry,confirmed:false,...patch}}))
+    const saved=dealDelivery(x),vendor=dealVendor(x),key=dealKey(x),record=savedDeal(x)
     return <article key={id}>
      <header><strong>{i+1}. {x.shop==="API"?x.info||"API":x.shop}</strong><button type="button" onClick={()=>remove(id)}>제외</button></header>
      <b>{x.name}</b><div>{x.option||"옵션 정보 없음"}</div>
      <p>{x.shop==="API"?"상품 단가":"옵션 공급가"} {watchMoney(x.price)} · {x.status||"상태 확인"}</p>
      <div className="dealFields">{money("매입 수량",entry.quantity,v=>set({quantity:v}))}{money("배송비 (원)",entry.delivery,v=>set({delivery:v}),false,"무료면 0")}{money("기타비 (원)",entry.extra,v=>set({extra:v}))}</div>
+     <div className="dealDefaults">
+      <button type="button" disabled={!vendor||wonField(entry.delivery)===null} onClick={()=>store("ship"+vendor,entry.delivery,"업체 배송비 기본값을 저장했습니다. 개별 수정한 상품의 값은 유지됩니다.")}>업체 배송비 저장</button>
+      {saved!==""&&<><button type="button" onClick={()=>set({delivery:saved})}>기본값 {watchMoney(wonField(saved)!)} 적용</button><button type="button" onClick={()=>store("ship"+vendor,null,"저장한 기본 배송비를 삭제했습니다. 개별 입력값은 유지됩니다.")}>기본값 삭제</button></>}
+     </div>
      <strong>총원가 {cost===null?"입력 확인":watchMoney(cost)}</strong>
      {channels.map(([name,rate])=>{
       const p=dealNet(cost,sale,rate)
-      return <div key={name} className="dealValue" data-loss={p&&p.net<0?"yes":"no"}><b>{name}</b> {p?<>{watchMoney(p.net)} · {p.margin}% <small>수수료 {watchMoney(p.fee)}</small></>:"계산 대기"}</div>
+      return <div key={name} className="dealValue" data-loss={p&&p.net<0?"yes":"no"}><b>{name}</b> {p?<>{p.net<0?"적자 예상 ":p.net===0?"손익분기 ":""}{watchMoney(p.net)} · {p.margin}% <small>수수료 {watchMoney(p.fee)}</small></>:"계산 대기"}</div>
      })}
+     <div className="dealGoals">
+      <b>마진</b><b>쿠팡 판매가</b><b>토스 판매가</b>
+      {targets.map(m=><React.Fragment key={m}><span>{m}%</span>{channels.map(([name,rate])=>{const v=dealTarget(cost,rate,m);return <strong key={name}>{v===null?"—":watchMoney(v)}</strong>})}</React.Fragment>)}
+     </div>
+     {record&&<DealAlert record={record}/>}
+     <div className="dealDefaults">
+      <button type="button" disabled={!key||!ratesValid||cost===null||!wonField(sale)||stopped} onClick={()=>store("base"+key,{price:x.price,quantity:entry.quantity,delivery:entry.delivery,extra:entry.extra,sale,cp,ts},"현재 상품의 계산 기준을 저장했습니다. 다음 검색에서 같은 상품·옵션의 이익을 다시 계산합니다.")}>{record?"계산 기준 갱신":"계산 기준 저장"}</button>
+      {record&&<button type="button" onClick={()=>store("base"+key,null,"이 상품의 계산 기준을 지웠습니다.")}>기준 삭제</button>}
+     </div>
+     {!key&&<small>상품 식별 정보가 없어 기준 저장이 어렵습니다.</small>}
      <label className="dealCheck"><input type="checkbox" checked={entry.confirmed} disabled={stopped||cost===null} onChange={e=>set({confirmed:e.target.checked})}/>{stopped?"판매 상태 확인 필요":"동일 판매 규격·등급, 재고와 비용 확인"}</label>
     </article>
    })}
@@ -1439,24 +1522,43 @@ function DeskProfit({selected,remove}:{selected:[string,DeskLine][],remove:(k:st
 }
 
 function DeskOffers({lines,filter}:{lines:DeskLine[],filter:string}){
+ const [revision,rerender]=useState(0)
+ useEffect(()=>{
+  const update=()=>rerender(n=>n+1)
+  window.addEventListener("dealSaved",update)
+  window.addEventListener("storage",update)
+  return ()=>{window.removeEventListener("dealSaved",update);window.removeEventListener("storage",update)}
+ },[])
  const [picked,pick]=useState<string[]>([]),[find,refine]=useState(""),[low,sort]=useState(false),[limit,more]=useState(24)
  const offers=useMemo(()=>{
   const seen=new Map<string,DeskLine>()
-  for(const x of lines)seen.set(JSON.stringify([x.shop,x.info,x.name,x.option,x.status,x.price]),x)
+  for(const x of lines)seen.set(JSON.stringify([dealKey(x),x.shop,x.info,x.name,x.option,x.status,x.price]),x)
   return [...seen]
  },[lines])
+ const tracked=useMemo(()=>{
+  const result=new Map<string,NonNullable<ReturnType<typeof savedDeal>>>()
+  for(const [id,x] of offers){const r=savedDeal(x);if(r)result.set(id,r)}
+  return result
+ },[offers,revision])
+ const losses=[...tracked.values()].filter(x=>x.loss).length
+ const [lossOnly,filterLoss]=useState(false)
  const selected=picked.flatMap(key=>offers.filter(([k])=>k===key))
- const list=offers.filter(([,x])=>(filter==="전체"||x.shop===filter)&&deskIncludes(x,find))
+ const list=offers.filter(([id,x])=>(!lossOnly||!losses||tracked.get(id)?.loss)&&(filter==="전체"||x.shop===filter)&&deskIncludes(x,find))
  if(low)list.sort(([,a],[,b])=>(a.price>0?a.price:Infinity)-(b.price>0?b.price:Infinity))
  function item([key,x]:[string,DeskLine],pin=false){
   const chosen=picked.includes(key)
   return <article key={key} className="deskOffer">
-   <div><small>{x.shop==="API"?x.info||"API":x.shop}</small><strong>{x.name}</strong><span>{x.option||"옵션 정보 없음"}</span></div>
+   <div><small>{x.shop==="API"?x.info||"API":x.shop}</small><strong>{x.name}</strong><span>{x.option||"옵션 정보 없음"}</span>{tracked.has(key)&&<DealAlert record={tracked.get(key)!}/>}</div>
    <div><small>{x.shop==="API"?"상품 단가":"옵션 공급가"}</small><b>{x.price>0?watchMoney(x.price):"가격 확인"}</b><span>{x.status||"상태 미확인"}</span></div>
    <button type="button" disabled={!chosen&&picked.length>=4} aria-pressed={chosen} onClick={()=>pick(prev=>prev.includes(key)?prev.filter(k=>k!==key):prev.length<4?[...prev,key]:prev)}>{pin?"제외":chosen?"선택됨":"비교"}</button>
   </article>
  }
  return <div className="deskOffers">
+  {tracked.size>0&&<div className="dealAlert" data-red={losses?"yes":"no"} role="status">
+    저장 기준과 대조 {tracked.size}행 · 적자 예상 {losses}행
+    {losses>0&&<button type="button" aria-pressed={lossOnly} onClick={()=>{filterLoss(!lossOnly);more(24)}}>{lossOnly?"전체 보기":"적자만 보기"}</button>}
+    <div>저장한 판매가·요율·수량·비용에 현재 결과의 공급가만 반영합니다. 저장 결과와 캐시는 가격이 오래됐을 수 있습니다.</div>
+  </div>}
   <p>최대 4행을 선택하세요. API 상품은 옵션 추가금이 다를 수 있습니다. 수량·배송비·재고를 확인하세요.</p>
   {selected.length>0&&<section className="deskPicked"><strong>선택 비교 {selected.length} / 4</strong><DeskProfit selected={selected} remove={key=>pick(prev=>prev.filter(k=>k!==key))}/><button type="button" onClick={()=>pick([])}>선택 해제</button></section>}
   <div className="deskTools"><input aria-label="옵션과 업체로 결과 좁히기" placeholder="예) 100매 또는 300g" value={find} onChange={e=>{refine(e.target.value);more(24)}}/>
@@ -1519,8 +1621,8 @@ function ShopPrices({desk,query,w,apiRows,apiBusy,apiMessage,only,setOnly,search
  const cz=submitted&&submitted===q&&data.cz?.query===q?data.cz:undefined;
  const api=submitted&&submitted===q?apiRows:[];
  const flow=(submitted&&submitted===q?data.flow?.rows||[]:[]).filter(x=>norm(x.name+" "+x.option).includes(norm(q)));
- const display=(shop:string,x:PriceItem)=>({shop,name:x.name,option:x.option,price:x.price,status:x.status,info:""});
- const online=api.map(x=>({shop:"API",name:x.name,price:x.price,status:[x.stock,x.status].filter(Boolean).join(" · "),info:[x.vendorName,x.accountLabel||x.accountId,x.productCode].filter(Boolean).join(" · "),option:(x.options||[]).map(o=>[o.optionCode,o.optionName,o.stock].filter(Boolean).join(" ")).join(" / ")}));
+ const display=(shop:string,x:PriceItem)=>({shop,product:(x as PriceItem&{code?:string}).code||(shop==="초록청년"?x.name:""),name:x.name,option:x.option,price:x.price,status:x.status,info:""});
+ const online=api.map(x=>({shop:"API",vendor:x.accountId,product:x.productCode,spec:JSON.stringify((x.options||[]).map(o=>[o.optionCode,o.optionName]).sort()),name:x.name,price:x.price,status:[x.stock,x.status].filter(Boolean).join(" · "),info:[x.vendorName,x.accountLabel||x.accountId,x.productCode].filter(Boolean).join(" · "),option:(x.options||[]).map(o=>[o.optionCode,o.optionName,o.stock].filter(Boolean).join(" ")).join(" / ")}));
  const highest=(cz?.rows||[]).map(x=>display("최고집",x));
  const extraRows=(s:"mont"|"wall")=>submitted&&submitted===q&&data[s]?.query===q?(data[s]?.rows||[]).map(x=>display(shopLabel(s),x)):[];
  const mont=extraRows("mont"),wall=extraRows("wall");
