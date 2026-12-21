@@ -196,3 +196,5 @@ body:has(main.sole){background:#f3f6f9!important;margin:0}
 #root .jointSearch summary{cursor:pointer;color:#05665d;padding:12px 0;font-weight:600}
 #root .jointSearch .priceActions{display:flex;gap:6px;flex-wrap:wrap}
 @media(max-width:560px){#root .jointSearch form input{flex-basis:100%}#root .jointSearch form button{flex:1}}
+
+#root .vendorScope{font-size:14px;color:#415b70;margin:8px 0}
