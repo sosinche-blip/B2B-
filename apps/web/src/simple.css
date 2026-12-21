@@ -165,3 +165,5 @@ body:has(main.sole){background:#f3f6f9!important;margin:0}
 #root .supplierOption span{color:#455c6b;font-size:14px}
 #root .supplierOption span.sold{color:#b52926;font-weight:bold}
 #root .shopPrices [role=status]{color:#8c431a}
+
+#root .priceVerified{font-weight:600}

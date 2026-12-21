@@ -1136,7 +1136,7 @@ function ShopPrices({query}:{query:string}){
  const q=query.trim();
  useEffect(()=>setLimit(30),[q]);
  useEffect(()=>{
-  const init=()=>setReady(document.documentElement.dataset.sosinchePrices==="1");
+  const init=()=>setReady(document.documentElement.dataset.sosinchePrices==="2");
   const receive=(event:Event)=>{
    let d;try{d=JSON.parse((event as CustomEvent).detail)}catch{return}
    const p=pending.current;
@@ -1145,7 +1145,7 @@ function ShopPrices({query}:{query:string}){
    const r=d.result,shop=p.shop==="cz"?"cz":"flow";
    const messages:Record<string,string>={busy:"다른 조회가 진행 중입니다.",account:"소신채 계정을 확인하지 못했습니다.",login:"업체 사이트에서 로그인한 뒤 다시 조회하세요.",missing:"같은 창에 벤더 목록을 열어주세요.",multiple:"벤더 목록 탭을 하나만 남겨주세요.",vendor:"초록청년 연결을 확인하세요.",layout:"상품 또는 가격을 확인할 수 없습니다. 업체 화면을 확인하세요.",timeout:"시간이 초과됐습니다. 검색어를 좁혀주세요.",interrupted:"임시 탭을 선택해 조회를 중단했습니다.",empty:"검색 결과가 없습니다.",query:"최고집은 상품명을 한글·영문·숫자 위주로 35자 이내 입력하세요."};
    if(r?.state!=="ok"||!Array.isArray(r.rows)||!r.rows.length||r.rows.length>5000||!r.rows.every((x:PriceItem)=>x&&typeof x.name==="string"&&typeof x.option==="string"&&typeof x.status==="string"&&Number.isSafeInteger(x.price)&&x.price>=0)||!Number.isSafeInteger(r.products)||!Number.isSafeInteger(r.total)){
-    setMsg((shop==="cz"?"최고집":"초록청년")+" · "+(messages[r?.state]||"조회 실패. 확장 프로그램을 확인하세요."));return
+    setMsg((shop==="cz"?"최고집":"초록청년")+" · "+(messages[r?.state]||"결과를 확인할 수 없습니다. 확장 연결과 로그인 상태를 확인하세요."));return
    }
    priceMemory[shop]={rows:r.rows,partial:!!r.partial,products:r.products,total:r.total,query:p.query,at:new Date().toLocaleString("ko-KR",{timeZone:"Asia/Seoul"})};
    setData({...priceMemory});setLimit(30);setMsg("");
@@ -1169,9 +1169,9 @@ function ShopPrices({query}:{query:string}){
    <a href="https://app.orderflow.kr/seller/hub/vendors" target="_blank" rel="noopener noreferrer">벤더 목록 ↗</a>
    <a href="https://partner.choigozip.co.kr/" target="_blank" rel="noopener noreferrer">최고집 로그인 ↗</a>
   </div>
-  <div role="status">{!ready?"통합 조회 확장 2.1.0을 다시 로드하고 앱을 새로고침하세요.":msg}</div>
-  {(["cz","flow"] as const).map(k=>{const d=data[k];return d?<p key={k}><b>{k==="cz"?"최고집 · "+d.query:"초록청년"} {d.partial?"· 일부 조회":""}</b> · {k==="cz"?"목록":"전체"} {d.products}개 · 옵션 {d.rows.length}{k==="flow"?" / "+d.total:""}개 · {d.at} KST</p>:null})}
-  {(data.cz||data.flow)&&<><div className="priceCount">검색된 옵션 {rows.length}개 · 배송비 별도 확인 · 새로고침 시 조회 결과 초기화</div>
+  <div role="status">{!ready?"통합 조회 확장 2.1.1을 다시 로드하고 앱을 새로고침하세요.":msg}</div>
+  {(["cz","flow"] as const).map(k=>{const d=data[k];return d?<p key={k}><b>{k==="cz"?"최고집 · "+d.query:"초록청년"} {d.partial?"· 일부 조회":""}</b> · {k==="cz"?"가격 확인 "+new Set(d.rows.map(x=>x.name)).size+" / 목록":"전체"} {d.products}개 · 옵션 {d.rows.length}{k==="flow"?" / "+d.total:""}개 · {d.at} KST</p>:null})}
+  {(data.cz||data.flow)&&<><div className="priceCount priceVerified">{rows.length?"불러온 목록에서 검색된 옵션 "+rows.length+"개":msg?"조회 완료된 업체의 목록에만 검색을 적용합니다.":"불러온 목록에 일치하는 옵션이 없습니다."} · 배송비 별도 확인 · 새로고침 시 조회 결과 초기화</div>
    {rows.slice(0,limit).map((x,i)=><div key={i} className="supplierOption"><div><small>{x.shop==="cz"?"최고집":"초록청년"}</small><b>{x.name}</b><span>{x.option}</span></div><div><b>{x.price.toLocaleString("ko-KR")}원</b><span className={x.status.includes("품절")&&x.status!=="품절 표시 없음"?"sold":""}>{x.status||"상태 미확인"}</span></div></div>)}
    {rows.length>limit&&<button type="button" onClick={()=>setLimit(limit+30)}>옵션 더 보기</button>}</>}
  </section>
