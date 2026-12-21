@@ -1371,7 +1371,7 @@ function deskIncludes(x:DeskLine,value:string){
   return hay.includes(term)
  })
 }
-type DealInput={quantity:string,delivery:string,extra:string,confirmed:boolean}
+type DealInput={group?:string,quantity:string,delivery:string,extra:string,confirmed:boolean}
 const blankDeal:DealInput={quantity:"1",delivery:"",extra:"0",confirmed:false}
 function wonField(s:string,rate=false){
  const v=s.trim()
@@ -1445,15 +1445,62 @@ function savedDeal(x:DeskLine){
  const rates=[dealSavedNumber(a.cp,true),dealSavedNumber(a.ts,true)]
  const values=rates.map(rate=>dealNet(now,a.sale,rate))
  if(!values.some(Boolean))return null
- return {entry,values,rates,sale:String(a.sale),price:Number(a.price),diff:old-now,loss:values.some(v=>v&&v.net<0)}
+ const target=Number.isInteger(a.target)&&a.target>=0&&a.target<=99?a.target:10
+ const group=typeof a.group==="string"&&a.group.length<=40?a.group.trim():""
+ const below=values.some(v=>v&&v.net*100<wonField(a.sale)!*target)
+ return {entry,values,rates,cost:now,group,target,below,sale:String(a.sale),price:Number(a.price),diff:old-now,loss:values.some(v=>v&&v.net<0)}
 }
-function DealAlert({record}:{record:NonNullable<ReturnType<typeof savedDeal>>}){
- return <div className="dealAlert" data-red={record.loss?"yes":"no"}>
-  <strong>{record.loss?"적자 예상 · ":""}기준 공급가 {watchMoney(record.price)} → 이익 {record.diff===0?"변동 없음":(record.diff>0?"+":"")+watchMoney(record.diff)}</strong>
-  <div>저장 판매가 {watchMoney(wonField(record.sale)!)} · {record.values.map((v,i)=>v?dealRates[i]+" "+watchMoney(v.net):"").filter(Boolean).join(" / ")}</div>
+function profitBlocked(x:DeskLine){
+ return /품절|판매\s*(중지|종료|중단|불가|정지)|단종|재고\s*(없|부족|[:：]?\s*0(?!\d))|sold.?out|inactive|out.of.stock|disabled|unavailable/i.test(x.status.replace(/품절 표시 없음/g,""))
+}
+function profitFlag(net:number,sale:number,target:number){
+ return net<0?"적자":net*100<sale*target?"목표 미달":net===0?"손익분기":"목표 달성"
+}
+type ProfitRecord=NonNullable<ReturnType<typeof savedDeal>>
+function profitRanks(rows:[string,DeskLine][],records:Map<string,ProfitRecord>){
+ const groups=new Map<string,{id:string,vendor:string,cost:number,goods:number,net:number}[]>()
+ const tags=new Map<string,string[]>()
+ const counts=new Map<string,number>()
+ for(const [,x] of rows){const k=dealKey(x);if(k)counts.set(k,(counts.get(k)||0)+1)}
+ for(const [id,x] of rows){
+  const r=records.get(id)
+  if(!r?.group||profitBlocked(x)||counts.get(dealKey(x))!==1)continue
+  r.values.forEach((v,i)=>{
+   if(!v)return
+   const k=JSON.stringify([r.group,wonField(r.sale),i,wonField(r.rates[i],true)])
+   const g=groups.get(k)||[]
+   g.push({id,vendor:dealVendor(x),cost:r.cost,goods:x.price*wonField(r.entry.quantity)!,net:v.net})
+   groups.set(k,g)
+  })
+ }
+ const add=(id:string,t:string)=>{const a=tags.get(id)||[];if(!a.includes(t))a.push(t);tags.set(id,a)}
+ for(const [key,g] of groups){
+  if(new Set(g.map(a=>a.vendor)).size<2)continue
+  const channel=dealRates[JSON.parse(key)[2] as 0|1]
+  const best=Math.min(...g.map(a=>a.cost)),lowest=Math.min(...g.map(a=>a.goods))
+  const tied=g.filter(a=>a.cost===best).length>1
+  for(const a of g){
+   if(a.goods===lowest)add(a.id,channel+" 공급가 최저")
+   if(a.cost===best&&a.net>0)add(a.id,channel+(tied?" 공동 추천":" 추천")+" · 총원가 최저")
+  }
+ }
+ return tags
+}
+function DealAlert({record:r}:{record:ProfitRecord}){
+ return <div className="dealAlert" data-red={r.loss?"yes":"no"}>
+  <strong>{r.group?"규격 그룹 "+r.group+" · ":""}판매가 유지 {watchMoney(wonField(r.sale)!)} · 목표 {r.target}%</strong>
+  <div>기준 공급가 {watchMoney(r.price)} · 현재 총원가 {watchMoney(r.cost)} · 예상 이익 {r.diff===0?"변동 없음":(r.diff>0?"+":"")+watchMoney(r.diff)}</div>
+  {r.values.map((v,i)=>{
+   if(!v)return null
+   const flag=profitFlag(v.net,wonField(r.sale)!,r.target)
+   const price=dealTarget(r.cost,r.rates[i],r.target)
+   return <div key={i} className="profitSignal" data-flag={flag}>
+    {dealRates[i]} {flag} · {watchMoney(v.net)} ({v.margin}%) · 수수료 {r.rates[i]}%
+    {v.net*100<wonField(r.sale)!*r.target&&<span>목표 판매가 {price===null?"산출 불가":watchMoney(price)}</span>}
+   </div>
+  })}
  </div>
 }
-
 function DeskProfit({selected,remove}:{selected:[string,DeskLine][],remove:(k:string)=>void}){
  const [draft,put]=useState<Record<string,DealInput>>({})
  const [sale,price]=useState(""),[cp,cpRate]=useState(()=>dealSavedNumber(dealRead("rates")?.cp,true)),[ts,tsRate]=useState(()=>dealSavedNumber(dealRead("rates")?.ts,true))
@@ -1463,8 +1510,8 @@ function DeskProfit({selected,remove}:{selected:[string,DeskLine][],remove:(k:st
  const ratesValid=(!cp||wonField(cp,true)!==null)&&(!ts||wonField(ts,true)!==null)&&!!(cp||ts)
  const money=(label:string,v:string,update:(s:string)=>void,rate=false,placeholder="입력")=><label>{label}<input type="text" inputMode={rate?"decimal":"numeric"} value={v} placeholder={placeholder} onChange={e=>update(e.target.value)} aria-invalid={v!==""&&wonField(v,rate)===null}/></label>
  const items=selected.map(([id,x])=>{
-  const entry=draft[id]||{...blankDeal,delivery:dealDelivery(x)}
-  const stopped=/품절|판매\s*중지|판매\s*종료|판매\s*중단|sold.?out|inactive|out.of.stock/i.test(x.status.replace(/품절 표시 없음/g,""))
+  const entry=draft[id]||{...blankDeal,delivery:dealDelivery(x),group:savedDeal(x)?.group||""}
+  const stopped=profitBlocked(x)
   return {id,x,entry,cost:dealCost(x.price,entry),ok:entry.confirmed&&!stopped,stopped}
  })
  const channels=[["쿠팡",cp],["토스",ts]] as const
@@ -1474,9 +1521,9 @@ function DeskProfit({selected,remove}:{selected:[string,DeskLine][],remove:(k:st
   <div className="dealDefaults">
    <button type="button" disabled={!ratesValid} onClick={()=>store("rates",{cp,ts},"현재 수수료를 이 브라우저에 저장했습니다. 빈 채널은 다음에 직접 입력하세요.")}>수수료 기본값 저장</button>
    <button type="button" onClick={()=>{if(dealWrite("rates",null)){cpRate("");tsRate("");say("수수료 기본값을 지웠습니다.")}else say("삭제 실패")}}>수수료 초기화</button>
-   <label>추가 목표 (%) <input inputMode="numeric" value={goal} maxLength={2} placeholder="0~99" onChange={e=>{if(/^\d{0,2}$/.test(e.target.value))setGoal(e.target.value)}}/></label>
+   <label>경고 목표 (%) <input inputMode="numeric" value={goal} maxLength={2} placeholder="0~99" onChange={e=>{if(/^\d{0,2}$/.test(e.target.value))setGoal(e.target.value)}}/></label>
   </div>
-  <p>기본 목표는 진입 3%, 목표 10%, 안정 15%입니다. 할인 후 판매가를 100원 단위로 계산합니다. 요율이 없거나 목표를 달성할 수 없으면 —로 표시합니다.</p>
+  <p>저장한 계산 기준별로 목표 미달을 표시합니다. 목표가 비어 있거나 이전에 저장한 기준이면 10%로 계산합니다. 할인 후 판매가를 100원 단위로 계산합니다. 요율이 없거나 목표를 달성할 수 없으면 —로 표시합니다.</p>
   <p>이 브라우저에만 저장됩니다. 공용 PC에서는 저장하지 마세요. 배송비는 업체 기본값이며 상품별로 바꿀 수 있습니다.</p>
   <p className="dealNotice" role="status">{notice}</p>
   <p>두 채널에 같은 판매가를 적용합니다. 판매·결제 등 합산 요율을 입력하세요. 예상 이익은 판매가에서 수수료와 총원가를 뺀 금액입니다. 별도 비용은 기타비에 반영하세요.</p>
@@ -1493,22 +1540,25 @@ function DeskProfit({selected,remove}:{selected:[string,DeskLine][],remove:(k:st
       <button type="button" disabled={!vendor||wonField(entry.delivery)===null} onClick={()=>store("ship"+vendor,entry.delivery,"업체 배송비 기본값을 저장했습니다. 개별 수정한 상품의 값은 유지됩니다.")}>업체 배송비 저장</button>
       {saved!==""&&<><button type="button" onClick={()=>set({delivery:saved})}>기본값 {watchMoney(wonField(saved)!)} 적용</button><button type="button" onClick={()=>store("ship"+vendor,null,"저장한 기본 배송비를 삭제했습니다. 개별 입력값은 유지됩니다.")}>기본값 삭제</button></>}
      </div>
+     {key&&<label className="profitLink">규격 그룹 (선택)<input maxLength={40} placeholder="예) 곱창김 특 100매 1봉" value={entry.group||""} onChange={e=>set({group:e.target.value})}/></label>}
+     {key&&<small>같은 품목·등급·배송 단위에만 같은 이름을 입력하세요. 아래 확인란을 체크하고 상품별로 기준을 저장하면 재검색 시 비교합니다.</small>}
      <strong>총원가 {cost===null?"입력 확인":watchMoney(cost)}</strong>
      {channels.map(([name,rate])=>{
       const p=dealNet(cost,sale,rate)
-      return <div key={name} className="dealValue" data-loss={p&&p.net<0?"yes":"no"}><b>{name}</b> {p?<>{p.net<0?"적자 예상 ":p.net===0?"손익분기 ":""}{watchMoney(p.net)} · {p.margin}% <small>수수료 {watchMoney(p.fee)}</small></>:"계산 대기"}</div>
+      return <div key={name} className="dealValue" data-loss={p&&p.net<0?"yes":"no"}><b>{name}</b> {p?<>{profitFlag(p.net,wonField(sale)!,Number(goal||10))} {watchMoney(p.net)} · {p.margin}% <small>수수료 {watchMoney(p.fee)}</small></>:"계산 대기"}</div>
      })}
      <div className="dealGoals">
       <b>마진</b><b>쿠팡 판매가</b><b>토스 판매가</b>
       {targets.map(m=><React.Fragment key={m}><span>{m}%</span>{channels.map(([name,rate])=>{const v=dealTarget(cost,rate,m);return <strong key={name}>{v===null?"—":watchMoney(v)}</strong>})}</React.Fragment>)}
      </div>
      {record&&<DealAlert record={record}/>}
+     <label className="dealCheck"><input type="checkbox" checked={entry.confirmed} disabled={stopped||cost===null} onChange={e=>set({confirmed:e.target.checked})}/>{stopped?"판매 상태 확인 필요":"동일 판매 규격·등급, 재고와 비용 확인"}</label>
      <div className="dealDefaults">
-      <button type="button" disabled={!key||!ratesValid||cost===null||!wonField(sale)||stopped} onClick={()=>store("base"+key,{price:x.price,quantity:entry.quantity,delivery:entry.delivery,extra:entry.extra,sale,cp,ts},"현재 상품의 계산 기준을 저장했습니다. 다음 검색에서 같은 상품·옵션의 이익을 다시 계산합니다.")}>{record?"계산 기준 갱신":"계산 기준 저장"}</button>
+      <button type="button" disabled={!key||!!entry.group?.trim()&&!entry.confirmed||!ratesValid||cost===null||!wonField(sale)||stopped} onClick={()=>store("base"+key,{price:x.price,quantity:entry.quantity,delivery:entry.delivery,extra:entry.extra,sale,cp,ts,target:Number(goal||10),group:entry.group?.trim()||""},"현재 상품의 계산 기준을 저장했습니다. 다음 검색에서 같은 상품·옵션의 이익을 다시 계산합니다.")}>{record?"계산 기준 갱신":"계산 기준 저장"}</button>
       {record&&<button type="button" onClick={()=>store("base"+key,null,"이 상품의 계산 기준을 지웠습니다.")}>기준 삭제</button>}
      </div>
      {!key&&<small>상품 식별 정보가 없어 기준 저장이 어렵습니다.</small>}
-     <label className="dealCheck"><input type="checkbox" checked={entry.confirmed} disabled={stopped||cost===null} onChange={e=>set({confirmed:e.target.checked})}/>{stopped?"판매 상태 확인 필요":"동일 판매 규격·등급, 재고와 비용 확인"}</label>
+     {!!entry.group?.trim()&&!entry.confirmed&&<small>규격 그룹을 저장하려면 위 확인란을 체크하세요.</small>}
     </article>
    })}
   </div>
@@ -1521,7 +1571,7 @@ function DeskProfit({selected,remove}:{selected:[string,DeskLine][],remove:(k:st
  </div>
 }
 
-function DeskOffers({lines,filter}:{lines:DeskLine[],filter:string}){
+function DeskOffers({lines,filter,pending=false}:{lines:DeskLine[],filter:string,pending?:boolean}){
  const [revision,rerender]=useState(0)
  useEffect(()=>{
   const update=()=>rerender(n=>n+1)
@@ -1540,31 +1590,40 @@ function DeskOffers({lines,filter}:{lines:DeskLine[],filter:string}){
   for(const [id,x] of offers){const r=savedDeal(x);if(r)result.set(id,r)}
   return result
  },[offers,revision])
- const losses=[...tracked.values()].filter(x=>x.loss).length
- const [lossOnly,filterLoss]=useState(false)
+ const [mode,chooseProfit]=useState("전체")
+ const scope=offers.filter(([,x])=>(filter==="전체"||x.shop===filter)&&deskIncludes(x,find))
+ const ranks=pending?new Map<string,string[]>():profitRanks(scope,tracked)
+ const tests:[string,(id:string)=>boolean][]=[
+  ["전체",()=>true],["기준 저장",id=>tracked.has(id)],["목표 미달",id=>!!tracked.get(id)?.below],
+  ["적자",id=>!!tracked.get(id)?.loss],["추천",id=>!!ranks.get(id)?.some(t=>t.includes("추천"))]]
+ const losses=scope.filter(([id])=>tracked.get(id)?.loss).length
+ const active=tracked.size?mode:"전체"
  const selected=picked.flatMap(key=>offers.filter(([k])=>k===key))
- const list=offers.filter(([id,x])=>(!lossOnly||!losses||tracked.get(id)?.loss)&&(filter==="전체"||x.shop===filter)&&deskIncludes(x,find))
+ const test=tests.find(([name])=>name===active)![1]
+ const list=scope.filter(([id])=>test(id))
  if(low)list.sort(([,a],[,b])=>(a.price>0?a.price:Infinity)-(b.price>0?b.price:Infinity))
  function item([key,x]:[string,DeskLine],pin=false){
   const chosen=picked.includes(key)
   return <article key={key} className="deskOffer">
-   <div><small>{x.shop==="API"?x.info||"API":x.shop}</small><strong>{x.name}</strong><span>{x.option||"옵션 정보 없음"}</span>{tracked.has(key)&&<DealAlert record={tracked.get(key)!}/>}</div>
+   <div><small>{x.shop==="API"?x.info||"API":x.shop}</small><strong>{x.name}</strong><span>{x.option||"옵션 정보 없음"}</span>{ranks.get(key)?.map(t=><span key={t} className="profitRank">{t}</span>)}{tracked.has(key)&&<DealAlert record={tracked.get(key)!}/>}</div>
    <div><small>{x.shop==="API"?"상품 단가":"옵션 공급가"}</small><b>{x.price>0?watchMoney(x.price):"가격 확인"}</b><span>{x.status||"상태 미확인"}</span></div>
    <button type="button" disabled={!chosen&&picked.length>=4} aria-pressed={chosen} onClick={()=>pick(prev=>prev.includes(key)?prev.filter(k=>k!==key):prev.length<4?[...prev,key]:prev)}>{pin?"제외":chosen?"선택됨":"비교"}</button>
   </article>
  }
  return <div className="deskOffers">
   {tracked.size>0&&<div className="dealAlert" data-red={losses?"yes":"no"} role="status">
-    저장 기준과 대조 {tracked.size}행 · 적자 예상 {losses}행
-    {losses>0&&<button type="button" aria-pressed={lossOnly} onClick={()=>{filterLoss(!lossOnly);more(24)}}>{lossOnly?"전체 보기":"적자만 보기"}</button>}
-    <div>저장한 판매가·요율·수량·비용에 현재 결과의 공급가만 반영합니다. 저장 결과와 캐시는 가격이 오래됐을 수 있습니다.</div>
+    <strong>수익성 분석 · 현재 검색 범위{pending?" · 검색 완료 후 추천":""}</strong>
+    <div className="profitFilters">{tests.map(([name,ok])=><button type="button" key={name} aria-pressed={active===name} onClick={()=>{chooseProfit(name);more(24)}}>{name} {scope.filter(([id])=>ok(id)).length}행</button>)}</div>
+    <div>저장한 판매가와 비용에 검색된 공급가를 반영합니다. 목표 미달에는 적자도 포함됩니다. 이전 기준은 목표 10%입니다.</div>
+    <div>같은 규격 그룹·판매가·채널 요율로 2개 이상 업체를 비교합니다. 공급가는 매입 수량 기준이며 배송비·기타비 포함 총원가가 가장 낮고 이익이 남아야 추천합니다.</div>
+    <div>검색 중이거나 캐시를 사용하면 결과가 달라질 수 있습니다. 재고·옵션 추가금은 다시 확인하세요.</div>
   </div>}
   <p>최대 4행을 선택하세요. API 상품은 옵션 추가금이 다를 수 있습니다. 수량·배송비·재고를 확인하세요.</p>
   {selected.length>0&&<section className="deskPicked"><strong>선택 비교 {selected.length} / 4</strong><DeskProfit selected={selected} remove={key=>pick(prev=>prev.filter(k=>k!==key))}/><button type="button" onClick={()=>pick([])}>선택 해제</button></section>}
   <div className="deskTools"><input aria-label="옵션과 업체로 결과 좁히기" placeholder="예) 100매 또는 300g" value={find} onChange={e=>{refine(e.target.value);more(24)}}/>
   <button type="button" aria-pressed={low} onClick={()=>sort(!low)}>{low?"기본 순서로":"낮은 표시가순"}</button><strong>{list.length}행</strong></div>
   {list.slice(0,limit).map(r=>item(r))}
-  {!list.length&&<p>조건에 맞는 결과가 없습니다. 업체 또는 옵션 필터를 확인하세요.</p>}
+  {!list.length&&<p>조건에 맞는 결과가 없습니다. 수익성·업체·옵션 필터를 확인하세요.</p>}
   {list.length>limit&&<button type="button" onClick={()=>more(n=>n+24)}>24행 더 보기</button>}
  </div>
 }
@@ -1695,7 +1754,7 @@ function ShopPrices({desk,query,w,apiRows,apiBusy,apiMessage,only,setOnly,search
   </details>
 
   {!waiting&&submitted&&!rows.length&&<p>현재 표시할 결과가 없습니다. 업체별 조회 상태를 확인하세요.</p>}
-  {!!combined.length&&<DeskOffers key={cycle} lines={combined} filter={filter}/>}
+  {!!combined.length&&<DeskOffers key={cycle} lines={combined} filter={filter} pending={waiting}/>}
  </section>}</div></>
 }
 

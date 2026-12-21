@@ -276,3 +276,14 @@ body:has(main.sole){background:#f3f6f9!important;margin:0}
 #root .dealAlert{background:#edf6f7;color:#12595b;padding:10px;border-radius:10px;font-size:.92em;line-height:1.55;margin:6px 0}
 #root .dealAlert[data-red=yes],#root .dealAlert[data-red=yes] strong{background:#fff0e6;color:#a12b14}
 #root .deskProfit .dealNotice{color:#084d49;font-weight:600}
+
+#root .profitSignal{padding:6px 9px;background:#ddf5eb;color:#095648;border-radius:7px;font-weight:600;line-height:1.55;margin:3px 0;font-variant-numeric:tabular-nums}
+#root .profitSignal[data-flag="목표 미달"]{background:#fff2d4;color:#81420b}
+#root .profitSignal[data-flag="적자"]{background:#ffe3de;color:#99261e}
+#root .profitSignal[data-flag="손익분기"]{background:#edf0f3;color:#304359}
+#root .profitRank{color:#124989;background:#e4f0ff;border-radius:7px;padding:5px 9px;font-weight:700;justify-self:start}
+#root .profitLink{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 0}
+#root .profitLink input{border:1px solid #8fb1b7;border-radius:9px;background:white;color:#143849;font-size:1em;padding:10px;width:min(100%,320px);min-width:0}
+#root .profitFilters{display:flex;flex-wrap:wrap;gap:6px;margin:7px 0}
+#root .profitFilters button{background:white;color:#194755;padding:9px 12px;border:1px solid #8aafb3}
+#root .profitFilters button[aria-pressed=true]{background:#075f5a;color:white}
