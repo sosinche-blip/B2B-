@@ -200,3 +200,17 @@ body:has(main.sole){background:#f3f6f9!important;margin:0}
 #root .vendorScope{font-size:14px;color:#415b70;margin:8px 0}
 
 #root .liveSources{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:7px;margin:12px 0}#root .liveSources>div{background:#f0f7f6;color:#274553;padding:10px 12px;border-radius:9px;font-size:14px}#root .liveSources strong{color:#00695d;margin-right:6px}
+
+#root .parcelReview{display:block;margin-bottom:16px;color:#193448}
+#root .parcelReview .prLine{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#root .prLine h3{margin:0 auto 0 0}
+#root .parcelReview p{line-height:1.55;margin:10px 0;color:#40596b}
+#root .parcelReview button{min-height:44px;padding:9px 15px;border:1px solid #c5d9df;border-radius:12px;background:#f4f8fb;color:#143949;font-weight:700}
+#root .parcelReview button[aria-pressed=true],#root .parcelReview #shipmentRead{background:#00675e;color:white}
+#root .parcelReview button:disabled{opacity:.6}
+#root .prLine input{width:min(100%,245px);min-height:44px;padding:10px}
+#root .prStats,#root .prRow{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;overflow-wrap:anywhere}
+#root .prStats>div{padding:14px;background:#eef8f7;border-radius:12px}
+#root .prRow{padding:14px 4px;border-bottom:1px solid #dae7ed;line-height:1.55;font-variant-numeric:tabular-nums}
+#root .parcelReview strong{display:block;color:#065e59}
+@media(max-width:950px){#root .prStats,#root .prRow{grid-template-columns:repeat(2,minmax(0,1fr))}}
