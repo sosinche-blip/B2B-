@@ -1571,6 +1571,140 @@ function DeskProfit({selected,remove}:{selected:[string,DeskLine][],remove:(k:st
  </div>
 }
 
+type MarketPoint={channel:Channel,id:string,price:number,at:number,stop:boolean,product?:string}
+type MarketBasis={channel:Channel,id:string,title:string,shop:string,at:number,cost:number|null,reason:string}
+const marketDigits=(x:unknown)=>typeof x==="string"&&/^[1-9]\d{0,19}$/.test(x)
+function marketFresh(at:number,now:number){return Number.isFinite(at)&&at>0&&at<=now+60000&&now-at<86400000}
+function marketToss(data:any,now:number){
+ if(data?.format!=="sosinche-toss-prices-1"||!Number.isSafeInteger(data.at)||!marketFresh(data.at,now)||!Array.isArray(data.rows)||!data.rows.length||data.rows.length>30000)throw Error()
+ const out=new Map<string,MarketPoint>()
+ for(const r of data.rows){
+  if(!marketDigits(r?.itemId)||!marketDigits(r.productId)||!Number.isSafeInteger(r.salePrice)||r.salePrice<1||r.salePrice>999999999||out.has(r.itemId)||typeof r.selling!=="boolean")throw Error()
+  out.set(r.itemId,{channel:"토스",id:r.itemId,product:r.productId,price:r.salePrice,at:data.at,stop:!r.selling})
+ }
+ return out
+}
+function marketCP(raw:any,ids:string[],at:number){
+ const out=new Map<string,MarketPoint>()
+ if(!Array.isArray(raw))return out
+ for(const id of ids){
+  const rows=raw.filter(x=>String(x?.optionId)===id)
+  if(rows.length!==1||!marketDigits(id))continue
+  const r=rows[0],price=String(r.salePrice)
+  if(!/^[1-9]\d{0,8}$/.test(price))continue
+  out.set(id,{channel:"쿠팡",id,at,price:Number(price),stop:/onSale=false/i.test(r.status)||String(r.amountInStock)==="0"})
+ }
+ return out
+}
+function marketEval(b:MarketBasis,p:MarketPoint|undefined,rate:string,goal:number,now:number,product?:string){
+ let reason=b.reason
+ if(!reason){
+  if(!marketDigits(b.id))reason="옵션 ID 확인"
+  else if(!b.cost||!Number.isSafeInteger(b.cost)||b.cost<1)reason="원가 확인"
+  else if(!marketFresh(b.at,now))reason="공급가 갱신 필요"
+  else if(!p||p.channel!==b.channel||p.id!==b.id)reason="판매가 조회 필요"
+  else if(b.channel==="토스"&&(!product||p.product!==product))reason="토스 상품·옵션 ID 대조 필요"
+  else if(!marketFresh(p.at,now))reason="판매가 갱신 필요"
+  else if(p.stop)reason="판매 상태 확인"
+  else if(wonField(rate,true)===null)reason="총수수료 입력 필요"
+ }
+ const result=!reason&&p?dealNet(b.cost,String(p.price),rate):null
+ const flag=result&&p?profitFlag(result.net,p.price,goal):"확인 필요"
+ return {reason,result,flag,target:result?dealTarget(b.cost,rate,goal):null}
+}
+function MarketDesk({links,maps,accounts,confirmLink,w,ts,read}:{links:AdminPlusProductLink[],maps:MappingRow[],accounts:AdminPlusAccountStatusRow[],confirmLink:(links:AdminPlusProductLink[],mapping:MappingRow,account:AdminPlusAccountStatusRow)=>AdminPlusProductLink|undefined,w:SupplierWatch,ts:TossOptionIdRow[],read:(ids:string[])=>Promise<any>}){
+ const web=useSales()
+ const [cp,setCP]=useState(new Map<string,MarketPoint>()),[toss,setToss]=useState(new Map<string,MarketPoint>())
+ const [cr,setCR]=useState(()=>dealSavedNumber(dealRead("rates")?.cp,true)),[tr,setTR]=useState(()=>dealSavedNumber(dealRead("rates")?.ts,true))
+ const [goal,setGoal]=useState(10),[mode,select]=useState("전체"),[term,find]=useState(""),[limit,more]=useState(15)
+ const [note,tell]=useState(""),[busy,lock]=useState(false),[now,tick]=useState(Date.now)
+ const running=useRef(false),cancel=useRef(false)
+ useEffect(()=>{cancel.current=false;const update=()=>tick(Date.now());const timer=setInterval(update,60000);window.addEventListener("dealSaved",update);return()=>{cancel.current=true;clearInterval(timer);window.removeEventListener("dealSaved",update)}},[])
+ const basis:MarketBasis[]=[]
+ const skip=(v:string)=>["그로브","산들리에"].includes((v||"").replace(/\s/g,""))
+ for(const a of links){
+  if(skip(a.vendorName))continue
+  const id=String(a.optionId),match=maps.filter(m=>m.channel===a.channel&&String(m.optionId)===id)
+  const acc=accounts.filter(c=>c.id===a.accountId&&c.enabled&&!skip(c.vendorName))
+  const cost=a.currentPrice*a.qty+a.shippingFee
+  const reason=match.length!==1||acc.length!==1||!a.productCode||confirmLink(links,match[0],acc[0])!==a||match[0].vendorName.trim()!==a.vendorName.trim()||acc[0].vendorName.trim()!==a.vendorName.trim()?"연결 확인":
+    !["정상","변동"].includes(a.priceStatus)?"공급 상태 확인":
+    !Number.isSafeInteger(a.currentPrice)||a.currentPrice<=0||!Number.isSafeInteger(a.qty)||a.qty<1||!Number.isSafeInteger(a.shippingFee)||a.shippingFee<0||a.currentConfiguredCost!==cost||match[0].baseQty!==a.qty||match[0].shippingFee!==a.shippingFee?"수량·배송비·원가 대조 필요":""
+  basis.push({channel:a.channel,id,shop:a.vendorName,title:[a.productName,a.optionName].filter(Boolean).join(" / "),at:Date.parse(a.lastCheckedAt),cost:reason?null:cost,reason})
+ }
+ for(const v of web.sales){
+  const x=w.book.items[v.supplier]
+  const line=x?{shop:shopLabel(x.shop),name:x.name,product:x.product,option:x.option,price:x.price,status:x.status,info:""}:null
+  const saved=line?savedDeal(line):null
+  const reason=!x||!line||x.missing||supplyLabel(x)!==v.label||supplyId(x)!==v.supplier||profitBlocked(line)?"감시 연결·재고 확인":!saved?"비교에서 계산 기준 저장 필요":""
+  basis.push({channel:v.channel,id:v.id,shop:line?.shop||"로그인 업체",title:v.title,at:Date.parse(x?.at||""),cost:reason?null:saved!.cost,reason})
+ }
+ const keys=new Map<string,number>()
+ for(const b of basis){const k=b.channel+"|"+b.id;keys.set(k,(keys.get(k)||0)+1)}
+ const rows=basis.map(b=>{
+  if(keys.get(b.channel+"|"+b.id)!>1)b.reason="중복 연결 확인"
+  const p=(b.channel==="쿠팡"?cp:toss).get(b.id)
+  const products=new Set(ts.filter(t=>t.optionId===b.id).map(t=>t.productId))
+  const product=products.size===1?[...products][0]:undefined
+  const point=b.channel==="토스"&&p?.product!==product?undefined:p
+  const ev=marketEval(b,p,b.channel==="쿠팡"?cr:tr,goal,now,product)
+  return {b,p:point,...ev}
+ })
+ const ids=[...new Set(rows.filter(r=>r.b.channel==="쿠팡"&&marketDigits(r.b.id)&&!r.b.reason).map(r=>r.b.id))]
+ async function collect(){
+  if(running.current||!ids.length)return
+  running.current=true;lock(true);setCP(new Map())
+  let failed=0
+  const found=new Map<string,MarketPoint>()
+  try{
+   for(let i=0;i<ids.length&&!cancel.current;i+=10){
+    const batch=ids.slice(i,i+10)
+    tell("쿠팡 조회 중 · "+(i+1)+"–"+(i+batch.length)+" / "+ids.length)
+    const data=await read(batch)
+    const result=marketCP(data,batch,Date.now())
+    for(const [k,v] of result)found.set(k,v)
+    if(!result.size){failed++;break}
+   }
+  }catch{failed++}finally{
+   if(!cancel.current){setCP(found);tick(Date.now());tell("쿠팡 판매가 "+found.size+" / "+ids.length+"건 확인"+(failed?" · 조회가 중단됐습니다. 나머지는 계산에서 제외했습니다.":""));lock(false)}
+   running.current=false
+  }
+ }
+ const modes=["전체","적자","목표 미달","목표 달성","확인 필요"]
+ const hits=rows.filter(({b})=>[b.channel,b.id,b.title,b.shop].join(" ").toLowerCase().includes(term.trim().toLowerCase()))
+ const shown=hits.filter(r=>mode==="전체"||r.flag===mode).sort((a,b)=>(a.result?.net??Infinity)-(b.result?.net??Infinity))
+ const time=(at:number)=>at?new Date(at).toLocaleString("ko-KR",{timeZone:"Asia/Seoul"}):"미확인"
+ return <details className="marketDesk">
+  <summary>판매 중인 옵션 손익 점검 · 연결 {rows.length}건</summary>
+  <p>현재 앱에 불러온 API 연결과 로그인 업체 감시 연결만 사용합니다. 판매가·공급가는 각각 24시간 이내 자료로 제한합니다. 새로고침하거나 메뉴를 나가면 판매가를 다시 불러오세요.</p>
+  <div className="mdControls">
+   <button type="button" disabled={busy||!ids.length} onClick={collect}>쿠팡 판매가 조회 ({ids.length})</button>
+   <label>토스 가격 파일<input type="file" accept=".json" disabled={busy} onChange={async e=>{
+    const file=e.target.files?.[0];e.target.value="";if(!file)return
+    lock(true);setToss(new Map())
+    try{if(file.size>5000000)throw Error();const data=marketToss(JSON.parse(await file.text()),Date.now());setToss(data);tick(Date.now());tell("토스 옵션 "+data.size+"건 읽음 · 상품 ID와 옵션 ID가 모두 맞는 행만 계산합니다.")}
+    catch{tell("가격 파일 형식·중복 또는 24시간 경과 여부를 확인하세요.")}finally{lock(false)}
+   }}/></label>
+  </div>
+  <div role="status">{note} {web.error}</div>
+  <div className="mdControls">
+   <label>쿠팡 총수수료 (%)<input inputMode="decimal" value={cr} onChange={e=>setCR(e.target.value)}/></label>
+   <label>토스 총수수료 (%)<input inputMode="decimal" value={tr} onChange={e=>setTR(e.target.value)}/></label>
+   <label>목표 마진<select value={goal} onChange={e=>setGoal(Number(e.target.value))}>{[3,10,15].map(n=><option key={n} value={n}>{n}%</option>)}</select></label>
+  </div>
+  <p>등록 판매가에서 입력한 수수료와 매입 원가·배송비를 뺀 추정치입니다. 로그인 업체는 저장한 기타비도 반영합니다. 쿠폰·추가 정산 비용은 제외됩니다. 이 화면에서 판매가나 발주 설정을 바꾸지 않습니다.</p>
+  <input type="search" aria-label="연결 손익 검색" placeholder="업체 · 상품 · 판매처 · 옵션 ID" value={term} onChange={e=>{find(e.target.value);more(15)}}/>
+  <div className="profitFilters">{modes.map(m=><button type="button" key={m} aria-pressed={mode===m} onClick={()=>{select(m);more(15)}}>{m} {m==="전체"?hits.length:hits.filter(r=>r.flag===m).length}</button>)}</div>
+  {shown.slice(0,limit).map(({b,p,result,flag,reason,target},i)=><article key={i}>
+   <div><strong>{b.channel} · {b.shop}</strong> {b.title}<small>옵션 {b.id} · 판매가 {p?time(p.at):"미조회"} · 공급가 {time(b.at)}</small></div>
+   <div>등록가 {p?watchMoney(p.price):"—"}<br/>총원가 {b.cost?watchMoney(b.cost):"—"}</div>
+   <div className="profitSignal" data-flag={flag}>{result?<>{flag} · {watchMoney(result.net)} ({result.margin}%){flag!=="목표 달성"&&<small>목표 판매가 {target?watchMoney(target):"산출 불가"}</small>}</>:reason}</div>
+  </article>)}
+  {!shown.length&&<p>{rows.length?"해당 조건의 연결이 없습니다.":"매칭·가격 감시에서 연결 상태를 먼저 확인하세요."}</p>}
+  {shown.length>limit&&<button type="button" onClick={()=>more(n=>n+15)}>15건 더 보기</button>}
+ </details>
+}
+
 function DeskOffers({lines,filter,pending=false}:{lines:DeskLine[],filter:string,pending?:boolean}){
  const [revision,rerender]=useState(0)
  useEffect(()=>{
@@ -8706,7 +8840,7 @@ function App() {
       return result;
     }
 
-    throw new Error(`API Gateway 연결 실패. Cloudflare Worker가 Ncloud DNS 호스트 API(http://101.79.27.234.sslip.io:8080)로 프록시되는지 확인하세요. Ncloud 서버가 0.0.0.0:8080에서 실행 중이고 ACG에서 TCP 8080이 허용되어야 합니다. 시도: ${failures.join(" | ")}`);
+    throw new Error(`API Gateway 연결 실패. Cloudflare Worker와 iwinv 비공개 연결 및 API 서비스 상태를 확인하세요. 시도: ${failures.join(" | ")}`);
   }
 
   function recordOperationalFailure(
@@ -17626,6 +17760,10 @@ ${summaryRows.join("\n")}
       {activeMenu==="업무비서" && <ShopPrices stopApi={()=>catalogStop.current?.abort()} w={supplierWatch} query={adminplusGlobalSearchQuery} apiRows={adminplusGlobalSearchRows} apiBusy={adminplusGlobalSearchBusy} apiMessage={adminplusGlobalSearchMessage} only={adminplusGlobalSearchActiveUnlimitedOnly} setOnly={setAdminplusGlobalSearchActiveUnlimitedOnly} change={setAdminplusGlobalSearchQuery} search={(key,force)=>void searchAllAdminPlusProducts(key,force)} reset={()=>{setAdminplusGlobalSearchQuery("");setAdminplusGlobalSearchRows([]);setAdminplusGlobalSearchMessage("")}} desk={{load:loadParcelMarket,alerts:openAdminPlusPriceAlerts.length,unread:supplierWatch.book.events.filter(x=>!x.seen).length,
        open:key=>{if(key==="login")setActiveMenu("도매처");else openMappingWorkspace("adminplus");window.scrollTo(0,0)}
        }}/> }
+      {activeMenu==="업무비서"&&<MarketDesk links={adminplusProductLinks} maps={mappings===DEFAULT_MAPPINGS?[]:mappings} accounts={adminplusAccounts} confirmLink={confirmedAdminPlusLinkForMapping} w={supplierWatch} ts={tossOptionIdRows} read={async ids=>{
+       const res=await callApi("/api/integrations/coupang/products/prices-sync",{rows:ids.map(optionId=>({optionId})),manual:true},{secureWorkerOnly:true,noGatewayReplay:true})
+       return res.ok?res.summary?.rows:[]
+      }}/>}
       {(activeMenu==="업무비서"||activeMenu==="도매처") && <ParcelReview load={loadParcelMarket} orders={orders} invoices={invoiceRecords} history={purchaseHistory}/>}
       {activeMenu==="도매처" && <VendorReadOnly accounts={adminplusAccounts} busy={adminplusCredentialBusy} openSettings={()=>{setActiveMenu("운영설정");window.scrollTo(0,0)}}/>}
       {activeMenu === "간편운영" && (
