@@ -198,3 +198,5 @@ body:has(main.sole){background:#f3f6f9!important;margin:0}
 @media(max-width:560px){#root .jointSearch form input{flex-basis:100%}#root .jointSearch form button{flex:1}}
 
 #root .vendorScope{font-size:14px;color:#415b70;margin:8px 0}
+
+#root .liveSources{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:7px;margin:12px 0}#root .liveSources>div{background:#f0f7f6;color:#274553;padding:10px 12px;border-radius:9px;font-size:14px}#root .liveSources strong{color:#00695d;margin-right:6px}
