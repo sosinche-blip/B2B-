@@ -1434,7 +1434,7 @@ function ShopPrices({query,w,apiRows,apiBusy,apiMessage,only,setOnly,search,chan
   {apiBusy&&<button type="button" onClick={stopApi}>남은 API 조회 중지 · 받은 결과 유지</button>}
   {submitted&&ready&&<div className="liveSources" role="status">{shops.map(s=><div key={s}><strong>{shopLabel(s)}</strong> {notes[s]||"조회 중…"}</div>)}</div>}
   <div className="priceActions">
-  {["전체","API","최고집","몬딱제주","월억도전","초록청년"].map((s,i)=><button type="button" key={s} aria-pressed={s===filter} onClick={()=>{choose(s);setLimit(30)}}>{s} {[combined.length,online.length,highest.length,mont.length,wall.length][i]}{i===1?"상품":i>1?"옵션":"행"}</button>)}
+  {["전체","API","최고집","몬딱제주","월억도전","초록청년"].map((s,i)=><button type="button" key={s} className="supplierCount24" aria-pressed={s===filter} onClick={()=>{choose(s);setLimit(30)}}>{s} {(i===0?combined.length:groups[i-1].length)}{i===1?"상품":i>1?"옵션":"행"}</button>)}
   </div>
   <details><summary>도매처 로그인 · 자동 조회</summary>
    <div className="priceActions">
