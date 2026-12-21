@@ -1218,7 +1218,7 @@ function WatchControls({w,query,busy}:{w:SupplierWatch;query?:string;busy?:boole
  return <div className="watchTools">
  {query!==undefined&&<p>시작하면 지금 한 번, 이후 1시간마다 조회합니다. 초록청년 외에는 시작할 때 입력한 검색어를 사용합니다. 탭을 닫거나 새로고침하면 중지됩니다.</p>}
  {(["cz","flow","mont","wall"] as const).map(s=>w.jobs[s]?<button key={s} type="button" data-watch-shop={s} data-stop="yes">{shopLabel(s)} {w.jobs[s]} · 중지</button>:query!==undefined?<button key={s} type="button" disabled={!w.ready||busy||(!query&&s!=="flow")||Object.values(w.jobs).some(x=>x?.endsWith("조회 중"))} data-watch-shop={s}>{shopLabel(s)} 자동 조회 시작</button>:null)}
- <p role="status">{!w.ready?"통합 조회 2.5.0을 다시 로드하세요. ":null}{w.notice} · 로그인 업체 미확인 변동 {w.book.events.filter(x=>!x.seen).length}건 · 매칭·가격 감시에서 확인</p></div>
+ <p role="status">{!w.ready?"통합 조회 2.5.1을 다시 로드하세요. ":null}{w.notice} · 로그인 업체 미확인 변동 {w.book.events.filter(x=>!x.seen).length}건 · 매칭·가격 감시에서 확인</p></div>
 }
 function watchMoney(n:number){return Number.isFinite(n)?n.toLocaleString("ko-KR")+"원":"—"}
 function watchDiff(a:number,b:number){
@@ -1429,7 +1429,7 @@ function ShopPrices({query,w,apiRows,apiBusy,apiMessage,only,setOnly,search,chan
    <button type="button" disabled={waiting} onClick={clear}>초기화</button>
   </form>
   <label className="jointCheck"><input type="checkbox" checked={only} disabled={waiting} onChange={e=>{setOnly(e.target.checked);submit("");choose("전체")}}/> API 판매 중 · 재고 무제한만 보기</label>
-  {!ready&&<p>로그인 업체를 함께 검색하려면 Chrome 통합 조회 2.5.0을 켜고 새로고침하세요.</p>}
+  {!ready&&<p>로그인 업체를 함께 검색하려면 Chrome 통합 조회 2.5.1을 켜고 새로고침하세요.</p>}
   {submitted&&<p>API · {apiMessage}</p>}
   {apiBusy&&<button type="button" onClick={stopApi}>남은 API 조회 중지 · 받은 결과 유지</button>}
   {submitted&&ready&&<div className="liveSources" role="status">{shops.map(s=><div key={s}><strong>{shopLabel(s)}</strong> {notes[s]||"조회 중…"}</div>)}</div>}
@@ -1493,13 +1493,13 @@ function OrderflowCard(){
 type ParcelRow={shop:WatchShop,id:string,market:string,status:string,carrier:string,track:string,unclear:boolean}
 type ParcelProps={orders:OrderRow[],invoices:InvoiceRecord[],history:PurchaseHistoryRow[]}
 const parcelShops:WatchShop[]=["cz","flow","mont","wall"]
-function parcelCompare(rows:ParcelRow[],{orders,invoices,history}:ParcelProps){
+function parcelCompare(rows:ParcelRow[],{orders,invoices,history}:ParcelProps,complete:boolean,local:OrderRow[]){
  const clean=(v:any)=>String(v??"").trim()
  const way=(v:any)=>clean(v).replace(/[\s-]/g,"")
  const count=new Map<string,number>()
  const add=(key:string)=>count.set(key,(count.get(key)||0)+1)
  for(const r of rows){if(r.market)add("o"+r.market);if(r.track)add("t"+r.track);add(r.shop+":"+r.id)}
- const used=new Set([...orders.map(o=>way(orderTrackingText(o))),...invoices.map(i=>way(i.trackingNo))].filter(Boolean))
+ const used=new Set([...[...orders,...local].map(o=>way(orderTrackingText(o))),...invoices.map(i=>way(i.trackingNo))].filter(Boolean))
  return rows.map(r=>{
   const os=r.market?orders.filter(o=>clean(o.orderNo)===r.market):[]
   const o=os[0]
@@ -1510,26 +1510,48 @@ function parcelCompare(rows:ParcelRow[],{orders,invoices,history}:ParcelProps){
   if(!r.market)return r.track&&used.has(r.track)?dup("앱에 있는 송장"):out("판매처 주문번호 없음")
   if(count.get("o"+r.market)!>1||os.length>1)return dup("주문번호 여러 행")
   const prior=invoices.filter(i=>clean(i.orderNo)===r.market)
-  const tracks=[...prior.map(i=>way(i.trackingNo)),o?way(orderTrackingText(o)):""].filter(Boolean)
+  const saved=local.filter(x=>clean(x.orderNo)===r.market)
+  const tracks=[...saved.map(x=>way(orderTrackingText(x))),...prior.map(i=>way(i.trackingNo)),o?way(orderTrackingText(o)):""].filter(Boolean)
   if(tracks.length)return dup(!r.track?"앱 송장 있음":tracks.every(t=>t===r.track)?"기존 번호 일치":"기존 번호 다름")
   if(used.has(r.track))return dup("다른 주문에 있는 송장")
-  if(!o)return out("앱 주문 미확인")
+  if(!complete)return out("판매처 조회 미완료")
+  if(!o)return out("상품준비중 목록에 없음","대조 제외")
+  if(!Object.prototype.hasOwnProperty.call(o.raw||{},"trackingNo")||typeof o.raw?.trackingNo!=="string")return out("송장 필드 미확인")
+  if(saved.some(x=>x.channel!==o.channel||!!orderCourierText(x)||isShippingStatus(x.channel,x.orderStatus)||isDeliveredStatus(x.channel,x.orderStatus)))return out("앱 배송 이력 확인")
   if(prior.length||orderCourierText(o))return out("기존 배송 정보 확인")
   if(r.unclear)return out("송장 형식 확인")
   if(!r.track||!r.carrier)return out("송장 미표시")
-  if(!isPreparingStatus(o.channel,o.orderStatus)||/취소|반품|환불|교환|보류/.test(r.status+o.orderStatus))return out("처리 상태 확인")
+  if(!["상품준비중",o.channel==="쿠팡"?"instruct":"preparingproduct"].includes(normalizeHeader(o.orderStatus))||/취소|반품|환불|교환|보류/.test(r.status+o.orderStatus))return out("처리 상태 확인")
   const h=history.filter(x=>clean(x.orderNo)===r.market)
   if(h.length>1||h.some(x=>x.channel!==o.channel||x.vendorName!==shopLabel(r.shop)||clean(x.optionId)!==clean(o.optionId)))return out("발주 이력 확인")
   if(!/배송완료|배송중|송장등록|발송완료|출고완료/.test(r.status))return out("도매처 상태 확인")
-  return out(h.length?"발주 이력 대조":"주문번호 일치 · 이력 미확인","대조 후보")
+  return out(h.length?"발주 이력 대조":"주문번호 일치 · 이력 미확인","미등록 후보")
  })
 }
-function ParcelReview(props:ParcelProps){
+function parcelMarketRows(result:ApiResult,channel:Channel){
+ const data=result.summary
+ const mode=channel==="쿠팡"?"coupang_order_collect_live":"toss_order_collect_live"
+ if(result.ok!==true||!String(result.mode||"").startsWith(mode)||!Array.isArray(data?.sampleOrders)||
+    data.hasNextCursor||data.sampleOrders.length!==Number(data.normalizedRows)||Number(data.rawRows)!==data.sampleOrders.length||
+    data.sampleOrders.some((x:any)=>typeof x?.orderNo!=="string"||!x.orderNo.trim()))throw Error("incomplete")
+ const rows=orderCollectRowsFromPreview(result,channel)
+ rows.forEach((r,i)=>{if(typeof (data.sampleOrders as any[])[i].trackingNo!=="string")delete r.raw!.trackingNo})
+ if(rows.length!==data.sampleOrders.length)throw Error("incomplete")
+ return rows
+}
+type ParcelSource={load:(c:Channel,signal:AbortSignal)=>Promise<OrderRow[]>}
+function ParcelReview(props:ParcelProps&ParcelSource){
+ const [market,setMarket]=useState<(OrderRow[]|null)[]>([]),[loading,setLoading]=useState(false)
+ const controller=useRef<AbortController|null>(null)
+ const complete=market.length===2&&market.every(x=>x!==null)
+ const source=useMemo(()=>market.flatMap(x=>x||[]),[market])
+
  const [ready,setReady]=useState(false),[busy,setBusy]=useState(false),[rows,setRows]=useState<ParcelRow[]>([])
+ const pending=busy||loading
  const [notes,setNotes]=useState<string[]>([]),[msg,setMsg]=useState(""),[filter,setFilter]=useState("전체"),[query,setQuery]=useState(""),[limit,setLimit]=useState(20),[show,setShow]=useState(false)
  const id=useRef(crypto.randomUUID()),timer=useRef(0),waiting=useRef(false)
  useEffect(()=>{
-  function check(){setReady(document.documentElement.dataset.sosincheParcel==="250")}
+  function check(){setReady(document.documentElement.dataset.sosincheParcel==="251")}
   function finish(){
    window.clearTimeout(timer.current);waiting.current=false;setBusy(false);id.current=crypto.randomUUID()
   }
@@ -1551,28 +1573,44 @@ function ParcelReview(props:ParcelProps){
      const skip=(Number(data.skipped)||0)+data.rows.length-valid.length
      return valid.length+"행 · 송장 "+valid.filter((r:any)=>r.track).length+(skip?" · 미확인 "+skip:"")
     })
-    setRows(list);setNotes(labels);setMsg(new Date().toLocaleTimeString("ko-KR",{timeZone:"Asia/Seoul"})+" KST 조회 종료")
+    setRows(list);setNotes(labels);setMsg(new Date().toLocaleTimeString("ko-KR",{timeZone:"Asia/Seoul"})+" KST 도매처 조회 종료")
    }catch{finish();setMsg("응답을 확인할 수 없습니다.")}
   }
   check();document.addEventListener("parcelReady",check);document.addEventListener("shipmentRows",receive)
-  return ()=>{window.clearTimeout(timer.current);document.removeEventListener("parcelReady",check);document.removeEventListener("shipmentRows",receive)}
+  return ()=>{controller.current?.abort();controller.current=null;window.clearTimeout(timer.current);document.removeEventListener("parcelReady",check);document.removeEventListener("shipmentRows",receive)}
  },[])
- const all=useMemo(()=>parcelCompare(rows,props),[rows,props.orders,props.invoices,props.history])
+ const all=useMemo(()=>parcelCompare(rows,{...props,orders:source},complete,props.orders),[rows,source,complete,props.orders,props.invoices,props.history])
  const visible=all.filter(r=>(filter==="전체"||filter===r.group)&&[shopLabel(r.shop),r.channel,r.id,r.market,r.track,r.carrier,r.reason].join(" ").includes(query.trim()))
  const mask=(s:string)=>!s?"—":show?s:"••••"+s.slice(-4)
  function start(){
-  if(waiting.current)return
+  if(waiting.current||loading)return
+  controller.current?.abort()
+  const current=new AbortController()
+  controller.current=current
+  setLoading(true);setMarket([])
+  const deadline=window.setTimeout(()=>{current.abort();if(controller.current===current){setLoading(false);setMarket([null,null])}},70000)
+  Promise.all((["쿠팡","토스"] as Channel[]).map(async channel=>{
+   try{return await props.load(channel,current.signal)}catch{return null}
+  })).then(data=>{
+   window.clearTimeout(deadline)
+   if(current.signal.aborted||controller.current!==current)return
+   setMarket(data);setLoading(false)
+  })
   waiting.current=true;setBusy(true);setShow(false);setRows([]);setNotes([]);setLimit(20);setQuery("");setFilter("전체");setMsg("조회 중입니다. 새로 열린 탭은 그대로 두세요.")
   timer.current=window.setTimeout(()=>{waiting.current=false;id.current=crypto.randomUUID();setBusy(false);setMsg("응답 시간이 초과됐습니다. 로그인과 확장 연결을 확인하세요.")},95000)
  }
  return <section className="panel parcelReview">
-  <div className="prLine"><h3>도매처 송장 대조</h3><button type="button" id="shipmentRead" data-request={id.current} disabled={busy||!ready} onClick={start}>{busy?"조회 중…":"4개 업체 송장 조회"}</button></div>
-  <p>현재 앱 주문 {props.orders.length}행과 비교합니다. 최고집·초록청년은 첫 목록, 몬딱제주는 최근 30일 첫 목록, 월억도전은 최대 5건입니다.</p>
-  <p role="status">{!ready?"Chrome 통합 조회 2.5.0을 다시 로드하세요.":msg} {!props.orders.length&&"먼저 쿠팡·토스 주문을 불러오세요."}</p>
+  <div className="prLine"><h3>도매처 송장 대조</h3><button type="button" id="shipmentRead" data-request={id.current} disabled={pending||!ready} onClick={start}>{pending?"조회 중…":"상품준비중 주문·송장 대조"}</button></div>
+  <p>쿠팡·토스 최근 7일 상품준비중 주문을 함께 조회합니다. 최고집·초록청년은 첫 목록, 몬딱제주는 최근 180일 첫 목록, 월억도전은 최대 5건입니다.</p>
+  <p role="status">{!ready?"Chrome 통합 조회 2.5.1을 다시 로드하세요.":msg}</p>
+  <div className="parcelMarket" role="status">
+   {loading?"쿠팡·토스 조회 중…":market.map((list,i)=><strong key={i}>{i?"토스":"쿠팡"} · {list===null?"조회 미완료":list.length+"행"}</strong>)}
+   {!!market.length&&(!complete?"판매처 조회가 불완전해 후보 판정을 보류했습니다.":!source.length?"조회 기간에 상품준비중 주문이 없습니다.":null)}
+  </div>
   {notes.length>0&&<div className="prStats">{parcelShops.map((s,i)=><div key={s}><strong>{shopLabel(s)}</strong>{notes[i]}</div>)}</div>}
-  <p>조회 전용입니다. 후보도 상품·옵션과 판매처 등록 여부를 직접 확인하세요. 메뉴를 나가면 결과가 지워집니다.</p>
+  <p>미등록 후보는 주문번호가 일치하고 판매처 응답에 송장이 없는 행입니다. 등록 전 상품·옵션과 실제 배송 상태를 확인하세요. 자동 등록은 하지 않습니다. 메뉴를 나가면 결과가 지워집니다.</p>
   {rows.length>0&&<>
-   <div className="prLine">{["전체","대조 후보","중복·기존","확인 필요"].map(f=><button type="button" key={f} aria-pressed={filter===f} onClick={()=>{setFilter(f);setLimit(20)}}>{f} {f==="전체"?all.length:all.filter(x=>x.group===f).length}</button>)}
+   <div className="prLine">{["전체","미등록 후보","중복·기존","확인 필요","대조 제외"].map(f=><button type="button" key={f} aria-pressed={filter===f} onClick={()=>{setFilter(f);setLimit(20)}}>{f} {f==="전체"?all.length:all.filter(x=>x.group===f).length}</button>)}
    <input aria-label="송장 결과 검색" placeholder="업체, 주문번호, 송장번호" value={query} onChange={e=>{setQuery(e.target.value);setLimit(20)}}/>
    <button type="button" onClick={()=>setShow(!show)}>{show?"번호 가리기":"전체 번호 보기"}</button></div>
    {!visible.length&&<p>조건에 맞는 행이 없습니다.</p>}
@@ -11009,6 +11047,13 @@ function App() {
       vendorName: row.vendorName || inferredVendor,
     }));
   }
+  async function loadParcelMarket(channel:Channel,signal:AbortSignal){
+    const query=orderQueryForChannel(channel,"invoice")
+    const result=await callApi("/api/integrations/orders/collect-preview",
+      {channel,schedules,manual:true,query},{signal,noGatewayReplay:true})
+    return parcelMarketRows(result,channel)
+  }
+
   async function collectPreparingOrdersForShipmentUpload() {
     let baseOrders = orders;
     try {
@@ -17193,7 +17238,7 @@ ${summaryRows.join("\n")}
         </section>
       )}
 
-      {activeMenu==="도매처" && <ParcelReview orders={orders} invoices={invoiceRecords} history={purchaseHistory}/>}
+      {activeMenu==="도매처" && <ParcelReview load={loadParcelMarket} orders={orders} invoices={invoiceRecords} history={purchaseHistory}/>}
       {activeMenu==="도매처" && <VendorReadOnly accounts={adminplusAccounts} busy={adminplusCredentialBusy} openSettings={()=>{setActiveMenu("운영설정");window.scrollTo(0,0)}}/>}
       {activeMenu === "간편운영" && (
         <>

@@ -214,3 +214,6 @@ body:has(main.sole){background:#f3f6f9!important;margin:0}
 #root .prRow{padding:14px 4px;border-bottom:1px solid #dae7ed;line-height:1.55;font-variant-numeric:tabular-nums}
 #root .parcelReview strong{display:block;color:#065e59}
 @media(max-width:950px){#root .prStats,#root .prRow{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+#root .parcelReview .parcelMarket:not(:empty){display:flex;gap:12px;flex-wrap:wrap;align-items:center;padding:12px 14px;margin-bottom:10px;border:1px solid #c9dfeb;border-radius:12px;background:#f1f8ff;color:#193448}
+#root .parcelReview .parcelMarket strong{color:#125487}
