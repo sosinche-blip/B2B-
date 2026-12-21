@@ -1359,10 +1359,10 @@ function SupplierMonitor({w,alerts,cp,ts,maps}:{w:SupplierWatch;alerts:AdminPlus
 type PriceItem={name:string;option:string;price:number;status:string};
 type ShopPrice={rows:PriceItem[];at:string;query:string;partial:boolean;products:number;total:number};
 const priceMemory:Partial<Record<"cz"|"flow",ShopPrice>>={};
-function ShopPrices({query,w}:{query:string;w:SupplierWatch}){
+function ShopPrices({query,w,apiRows,apiBusy,apiMessage,only,setOnly,search,change,reset}:{query:string;w:SupplierWatch;apiRows:AdminPlusGlobalCatalogRow[];apiBusy:boolean;apiMessage:string;only:boolean;setOnly:(v:boolean)=>void;search:()=>void;change:(v:string)=>void;reset:()=>void}){
  const [ready,setReady]=useState(false),[busy,setBusy]=useState(""),[msg,setMsg]=useState(""),[limit,setLimit]=useState(30);
  const [data,setData]=useState({...priceMemory});
- const request=useRef(Math.random().toString(36).slice(2));
+ const [request,renew]=useState(()=>Math.random().toString(36).slice(2));
  const pending=useRef<{shop:string;query:string;timer:number}|null>(null);
  const q=query.trim();
  useEffect(()=>setLimit(30),[q]);
@@ -1371,8 +1371,8 @@ function ShopPrices({query,w}:{query:string;w:SupplierWatch}){
   const receive=(event:Event)=>{
    let d;try{d=JSON.parse((event as CustomEvent).detail)}catch{return}
    const p=pending.current;
-   if(!p||d?.id!==request.current||d.shop!==p.shop)return;
-   clearTimeout(p.timer);pending.current=null;setBusy("");
+   if(!p||d?.id!==request||d.shop!==p.shop)return;
+   clearTimeout(p.timer);renew(Math.random().toString(36).slice(2));pending.current=null;setBusy("");
    const r=d.result,shop=p.shop==="cz"?"cz":"flow";
    const messages:Record<string,string>={busy:"다른 조회가 진행 중입니다.",account:"소신채 계정을 확인하지 못했습니다.",login:"업체 사이트에서 로그인한 뒤 다시 조회하세요.",missing:"같은 창에 벤더 목록을 열어주세요.",multiple:"벤더 목록 탭을 하나만 남겨주세요.",vendor:"초록청년 연결을 확인하세요.",layout:"상품 또는 가격을 확인할 수 없습니다. 업체 화면을 확인하세요.",timeout:"시간이 초과됐습니다. 검색어를 좁혀주세요.",interrupted:"임시 탭을 선택해 조회를 중단했습니다.",empty:"검색 결과가 없습니다.",query:"최고집은 상품명을 한글·영문·숫자 위주로 35자 이내 입력하세요."};
    if(r?.state!=="ok"||!Array.isArray(r.rows)||!r.rows.length||r.rows.length>5000||!r.rows.every((x:PriceItem)=>x&&typeof x.name==="string"&&typeof x.option==="string"&&typeof x.status==="string"&&Number.isSafeInteger(x.price)&&x.price>=0)||!Number.isSafeInteger(r.products)||!Number.isSafeInteger(r.total)){
@@ -1384,29 +1384,56 @@ function ShopPrices({query,w}:{query:string;w:SupplierWatch}){
   const refresh=()=>{setData({...priceMemory});setMsg("")};document.addEventListener("watchDisplay",refresh);
   init();document.addEventListener("pricesReady",init);document.addEventListener("pricesResult",receive);
   return ()=>{document.removeEventListener("watchDisplay",refresh);if(pending.current)clearTimeout(pending.current.timer);pending.current=null;document.removeEventListener("pricesReady",init);document.removeEventListener("pricesResult",receive)};
- },[]);
+ },[request]);
  function begin(shop:"cz"|"flow"){
   if(pending.current)return;
   delete priceMemory[shop];setData({...priceMemory});setBusy(shop);setMsg("조회 중 · 임시 탭을 선택하지 마세요.");
-  pending.current={shop,query:q,timer:window.setTimeout(()=>{pending.current=null;setBusy("");setMsg("조회 응답이 없습니다. 확장 연결을 확인하세요.")},85000)};
+  pending.current={shop,query:q,timer:window.setTimeout(()=>{renew(Math.random().toString(36).slice(2));pending.current=null;setBusy("");setMsg("조회 응답이 없습니다. 확장 연결을 확인하세요.")},85000)};
  }
  const norm=(s:string)=>s.toLowerCase().replace(/\s+/g,"");
- const rows=(["flow","cz"] as const).flatMap(shop=>(data[shop]?.rows||[]).filter(x=>norm(x.name+" "+x.option).includes(norm(q))).map(x=>({...x,shop})));
- return <section className="shopPrices">
-  <header><strong>로그인 도매처 공급가</strong><span>조회 전용</span></header>
-  <p>위 상품명으로 검색합니다. 초록청년은 벤더 목록을 연 뒤 조회하세요. 최고집은 검색 결과 앞쪽 최대 6개 상품을 확인합니다.</p>
+ const [submitted,submit]=useState(""),[filter,choose]=useState("전체");
+ const waiting=!!busy||apiBusy;
+ const cz=submitted&&submitted===q&&data.cz?.query===q?data.cz:undefined;
+ const api=submitted&&submitted===q?apiRows:[];
+ const flow=(data.flow?.rows||[]).filter(x=>norm(x.name+" "+x.option).includes(norm(q)));
+ const display=(shop:string,x:PriceItem)=>({shop,name:x.name,option:x.option,price:x.price,status:x.status,info:""});
+ const online=api.map(x=>({shop:"API",name:x.name,price:x.price,status:[x.stock,x.status].filter(Boolean).join(" · "),info:[x.vendorName,x.accountLabel||x.accountId,x.productCode].filter(Boolean).join(" · "),option:(x.options||[]).map(o=>[o.optionCode,o.optionName,o.stock].filter(Boolean).join(" ")).join(" / ")}));
+ const highest=(cz?.rows||[]).map(x=>display("최고집",x));
+ const combined=[...online.slice(0,5),...highest.slice(0,5),...online.slice(5),...highest.slice(5),...flow.map(x=>display("초록청년",x))];
+ const rows=combined.filter(x=>filter==="전체"||x.shop===filter);
+ const clear=()=>{submit("");choose("전체");setMsg("");setLimit(30);setData({});reset()};
+ return <section className="shopPrices jointSearch">
+  <form onSubmit={e=>e.preventDefault()}>
+   <input autoFocus id="supplyQuery" aria-label="상품명 직접검색" placeholder="상품명 입력 후 Enter" readOnly={waiting} value={query} onChange={e=>{submit("");setMsg("");choose("전체");change(e.target.value)}}/>
+   <button type="submit" id={ready?"priceCZ":undefined} data-request={request} disabled={waiting||!q} onClick={e=>{
+    e.preventDefault();if(waiting||!q)return;
+    submit(q);choose("전체");setLimit(30);
+    if(ready)begin("cz");else setMsg("최고집 확장 연결을 확인하세요.");
+    search();
+   }}>{waiting?"조회 중…":ready?"통합 검색":"API 검색"}</button>
+   <button type="button" disabled={waiting} onClick={clear}>초기화</button>
+  </form>
+  <label className="jointCheck"><input type="checkbox" checked={only} disabled={waiting} onChange={e=>{setOnly(e.target.checked);submit("");choose("전체")}}/> API 판매 중 · 재고 무제한만 보기</label>
+  {!ready&&<p>최고집을 함께 검색하려면 Chrome 통합 조회 2.2.0을 켜고 새로고침하세요.</p>}
+  {submitted&&<p>API · {apiMessage}</p>}
+  <div role="status">{busy==="cz"?"최고집 · ":busy==="flow"?"초록청년 · ":""}{msg}</div>
+  {cz&&<p>최고집 · {cz.products}개 중 {new Set(cz.rows.map(x=>x.name)).size}개 상품 확인 · {cz.rows.length}개 옵션 · {cz.at} KST {cz.partial?"· 일부 조회, 기준가 유지":""}</p>}
+  {data.flow&&<p>초록청년 · 불러온 목록에서 검색 · {data.flow.at} KST {data.flow.partial?"· 일부 조회":""}</p>}
   <div className="priceActions">
-   <button type="button" data-request={request.current} id="priceCZ" disabled={!ready||!!busy||!q} onClick={()=>begin("cz")}>최고집 검색</button>
-   <button type="button" data-request={request.current} id="priceFlow" disabled={!ready||!!busy} onClick={()=>begin("flow")}>초록청년 가격 불러오기</button>
-   <a href="https://app.orderflow.kr/seller/hub/vendors" target="_blank" rel="noopener noreferrer">벤더 목록 ↗</a>
-   <a href="https://partner.choigozip.co.kr/" target="_blank" rel="noopener noreferrer">최고집 로그인 ↗</a>
+  {["전체","API","최고집","초록청년"].map((s,i)=><button type="button" key={s} aria-pressed={s===filter} onClick={()=>{choose(s);setLimit(30)}}>{s} {[combined.length,online.length,highest.length,flow.length][i]}{i===1?"상품":i>1?"옵션":"행"}</button>)}
   </div>
-  <WatchControls w={w} query={q} busy={!!busy}/>
-  <div role="status">{!ready?"통합 조회 확장 2.2.0을 다시 로드하고 앱을 새로고침하세요.":msg}</div>
-  {(["cz","flow"] as const).map(k=>{const d=data[k];return d?<p key={k}><b>{k==="cz"?"최고집 · "+d.query:"초록청년"} {d.partial?"· 일부 조회":""}</b> · {k==="cz"?"가격 확인 "+new Set(d.rows.map(x=>x.name)).size+" / 목록":"전체"} {d.products}개 · 옵션 {d.rows.length}{k==="flow"?" / "+d.total:""}개 · {d.at} KST</p>:null})}
-  {(data.cz||data.flow)&&<><div className="priceCount priceVerified">{rows.length?"불러온 목록에서 검색된 옵션 "+rows.length+"개":msg?"조회 완료된 업체의 목록에만 검색을 적용합니다.":"불러온 목록에 일치하는 옵션이 없습니다."} · 배송비 별도 확인 · 새로고침 시 검색 목록만 초기화</div>
-   {rows.slice(0,limit).map((x,i)=><div key={i} className="supplierOption"><div><small>{x.shop==="cz"?"최고집":"초록청년"}</small><b>{x.name}</b><span>{x.option}</span></div><div><b>{x.price.toLocaleString("ko-KR")}원</b><span className={x.status.includes("품절")&&x.status!=="품절 표시 없음"?"sold":""}>{x.status||"상태 미확인"}</span></div></div>)}
-   {rows.length>limit&&<button type="button" onClick={()=>setLimit(limit+30)}>옵션 더 보기</button>}</>}
+  <details><summary>도매처 로그인 · 초록청년 목록 · 자동 조회</summary>
+   <div className="priceActions">
+   <a href="https://partner.choigozip.co.kr/" target="_blank" rel="noopener noreferrer">최고집 로그인 ↗</a>
+   <a href="https://app.orderflow.kr/seller/hub/vendors" target="_blank" rel="noopener noreferrer">벤더 목록 ↗</a>
+   <button type="button" data-request={request} id="priceFlow" disabled={!ready||waiting} onClick={()=>begin("flow")}>초록청년 가격 불러오기</button>
+   </div>
+   <WatchControls w={w} query={q} busy={waiting}/>
+  </details>
+  {rows.length>0&&<p>API는 상품 단가, 로그인 도매처는 옵션별 공급가입니다. 수량과 배송비를 확인하세요.</p>}
+  {!waiting&&submitted&&!rows.length&&<p>현재 표시할 결과가 없습니다. 업체별 조회 상태를 확인하세요.</p>}
+  {rows.slice(0,limit).map((x,i)=><div key={i} className="supplierOption"><div><small>{x.shop} {x.info}</small><b>{x.name}</b><span>{x.option}</span></div><div><b>{watchMoney(x.price)}</b><span className={x.status==="품절"?"sold":""}>{x.status||"상태 미확인"}</span></div></div>)}
+  {rows.length>limit&&<button type="button" onClick={()=>setLimit(limit+30)}>더 보기 · {limit} / {rows.length}</button>}
  </section>
 }
 
@@ -17772,7 +17799,7 @@ ${summaryRows.join("\n")}
         <section className="panel">
           <PanelHead
             title={adminplusReplacementTargetLinkId ? "AdminPlus 업체·상품 교체" : adminplusEnrollmentTargetMappingId ? "AdminPlus 미연결 상품 편입" : "상품 검색 · API 및 로그인 도매처"}
-            desc={adminplusReplacementTargetLinkId ? "공급가 감시 행의 엑셀매핑은 유지하고, 연결된 모든 AdminPlus 계정에서 새 업체·상품만 찾아 교체합니다." : adminplusEnrollmentTargetMappingId ? "쿠팡/토스 옵션ID와 엑셀매핑은 그대로 유지하고, 연결된 모든 AdminPlus 계정에서 신규로 연결할 업체·상품을 선택합니다." : "연결된 모든 AdminPlus API 업체 상품을 통합검색합니다. 기본값은 status=active 이면서 stock=unlimited인 상품만 표시하며 필요하면 전체 보기로 전환할 수 있습니다."}
+            desc={adminplusReplacementTargetLinkId ? "공급가 감시 행의 엑셀매핑은 유지하고, 연결된 모든 AdminPlus 계정에서 새 업체·상품만 찾아 교체합니다." : adminplusEnrollmentTargetMappingId ? "쿠팡/토스 옵션ID와 엑셀매핑은 그대로 유지하고, 연결된 모든 AdminPlus 계정에서 신규로 연결할 업체·상품을 선택합니다." : "통합 검색을 누르면 API 업체와 최고집을 함께 조회합니다. 최고집은 로그인된 Chrome에서 최대 6개 상품을 확인합니다. 초록청년은 불러온 목록에서 검색합니다."}
           />
           {adminplusReplacementTargetLinkId ? (() => {
             const target = adminplusProductLinks.find((row) => row.id === adminplusReplacementTargetLinkId);
@@ -17789,6 +17816,9 @@ ${summaryRows.join("\n")}
               <button type="button" className="btn-check" disabled={adminplusCatalogBusy || adminplusGlobalSearchBusy} onClick={() => { setAdminplusEnrollmentTargetMappingId(""); setMappingWorkspaceView("adminplus"); }}>편입 취소 · 감시화면으로</button>
             </div> : null;
           })() : null}
+          {!adminplusReplacementTargetLinkId&&!adminplusEnrollmentTargetMappingId?
+          <ShopPrices w={supplierWatch} query={adminplusGlobalSearchQuery} apiRows={adminplusGlobalSearchRows} apiBusy={adminplusGlobalSearchBusy} apiMessage={adminplusGlobalSearchMessage} only={adminplusGlobalSearchActiveUnlimitedOnly} setOnly={setAdminplusGlobalSearchActiveUnlimitedOnly} change={setAdminplusGlobalSearchQuery} search={()=>void searchAllAdminPlusProducts()} reset={()=>{setAdminplusGlobalSearchQuery("");setAdminplusGlobalSearchRows([]);setAdminplusGlobalSearchMessage("")}}/>:
+          <>
           <div className="filter-box api-filter-box adminplus-global-catalog-search">
             <label>
               상품명 직접검색
@@ -17811,7 +17841,7 @@ ${summaryRows.join("\n")}
               검색초기화
             </button>
           </div>
-          <p className="credential-message">{adminplusGlobalSearchMessage}</p>{!adminplusReplacementTargetLinkId&&!adminplusEnrollmentTargetMappingId&&<ShopPrices w={supplierWatch} query={adminplusGlobalSearchQuery}/>}
+          <p className="credential-message">{adminplusGlobalSearchMessage}</p>
           {adminplusGlobalSearchRows.length > 0 ? (
             <div className="table-wrap">
               <table>
@@ -17855,6 +17885,7 @@ ${summaryRows.join("\n")}
               </p>
             )
           )}
+          </>}
         </section>
       )}
 

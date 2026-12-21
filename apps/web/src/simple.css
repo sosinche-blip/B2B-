@@ -187,3 +187,12 @@ body:has(main.sole){background:#f3f6f9!important;margin:0}
 #root .saleLine small{margin:2px 0}
 #root .salePicker button,#root .saleLine button{background:white;color:#095553;border:1px solid #98c7c2}
 #root .salePicker .saleLine button{background:#086761;color:white}
+
+#root .jointSearch form{display:flex;gap:8px;flex-wrap:wrap}
+#root .jointSearch form input{flex:1 1 240px;min-width:0;padding:12px;border:1px solid #a7bfca;border-radius:10px;font-size:16px}
+#root .jointSearch form button[type=button],#root .jointSearch button[aria-pressed=false]{background:#edf3f6;color:#27475e}
+#root .jointSearch .jointCheck{display:flex;align-items:center;gap:7px;margin:12px 0}
+#root .jointSearch .jointCheck input{width:18px;height:18px}
+#root .jointSearch summary{cursor:pointer;color:#05665d;padding:12px 0;font-weight:600}
+#root .jointSearch .priceActions{display:flex;gap:6px;flex-wrap:wrap}
+@media(max-width:560px){#root .jointSearch form input{flex-basis:100%}#root .jointSearch form button{flex:1}}
