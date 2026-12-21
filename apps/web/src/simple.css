@@ -150,3 +150,18 @@ body:has(main.sole){background:#f3f6f9!important;margin:0}
 
 .flowShipping .vendorStats{grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr))}
 #root .unifiedStatus{font-weight:700;padding:12px 16px;margin-bottom:14px;background:#e1f6ef;border-radius:12px;color:#105952}#root .vendorDesk .czConsent{display:flex;align-items:center;gap:10px;margin:12px 0 16px;color:#243f54;cursor:pointer}#root .czConsent input{width:20px;height:20px;flex:none;accent-color:#095f5a}
+
+#root .shopPrices{margin:16px 0;border:1px solid #cadfdc;border-radius:16px;background:#fff;padding:16px;color:#163941;line-height:1.55}
+#root .shopPrices header,#root .supplierOption{display:flex;justify-content:space-between;align-items:center;gap:14px;position:static;height:auto;background:white;padding:0;color:#143c42}
+#root .shopPrices header span,#root .shopPrices small{color:#05675d;font-weight:700}
+#root .shopPrices p,#root .priceCount{font-size:14px;margin:9px 0;color:#425d70}
+#root .priceActions{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:12px 0}
+#root .priceActions a{color:#095c65;font-weight:600}
+#root .shopPrices button{color:white;background:#09635a;border-radius:10px;padding:10px 14px}
+#root .shopPrices button:disabled{opacity:.5}
+#root .supplierOption{padding:12px 0;border-top:1px solid #e1ecee;overflow-wrap:anywhere}
+#root .supplierOption>*{display:grid;gap:3px;min-width:0}
+#root .supplierOption>div:last-child{text-align:right;flex-shrink:0;max-width:42%}
+#root .supplierOption span{color:#455c6b;font-size:14px}
+#root .supplierOption span.sold{color:#b52926;font-weight:bold}
+#root .shopPrices [role=status]{color:#8c431a}

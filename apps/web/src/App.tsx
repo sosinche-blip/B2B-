@@ -1125,6 +1125,58 @@ const DEFAULT_ORDER_API_FILTER: OrderApiFilter = {
   tossStatus: "PAID",
   limit: 50,
 };
+type PriceItem={name:string;option:string;price:number;status:string};
+type ShopPrice={rows:PriceItem[];at:string;query:string;partial:boolean;products:number;total:number};
+const priceMemory:Partial<Record<"cz"|"flow",ShopPrice>>={};
+function ShopPrices({query}:{query:string}){
+ const [ready,setReady]=useState(false),[busy,setBusy]=useState(""),[msg,setMsg]=useState(""),[limit,setLimit]=useState(30);
+ const [data,setData]=useState({...priceMemory});
+ const request=useRef(Math.random().toString(36).slice(2));
+ const pending=useRef<{shop:string;query:string;timer:number}|null>(null);
+ const q=query.trim();
+ useEffect(()=>setLimit(30),[q]);
+ useEffect(()=>{
+  const init=()=>setReady(document.documentElement.dataset.sosinchePrices==="1");
+  const receive=(event:Event)=>{
+   let d;try{d=JSON.parse((event as CustomEvent).detail)}catch{return}
+   const p=pending.current;
+   if(!p||d?.id!==request.current||d.shop!==p.shop)return;
+   clearTimeout(p.timer);pending.current=null;setBusy("");
+   const r=d.result,shop=p.shop==="cz"?"cz":"flow";
+   const messages:Record<string,string>={busy:"다른 조회가 진행 중입니다.",account:"소신채 계정을 확인하지 못했습니다.",login:"업체 사이트에서 로그인한 뒤 다시 조회하세요.",missing:"같은 창에 벤더 목록을 열어주세요.",multiple:"벤더 목록 탭을 하나만 남겨주세요.",vendor:"초록청년 연결을 확인하세요.",layout:"상품 또는 가격을 확인할 수 없습니다. 업체 화면을 확인하세요.",timeout:"시간이 초과됐습니다. 검색어를 좁혀주세요.",interrupted:"임시 탭을 선택해 조회를 중단했습니다.",empty:"검색 결과가 없습니다.",query:"최고집은 상품명을 한글·영문·숫자 위주로 35자 이내 입력하세요."};
+   if(r?.state!=="ok"||!Array.isArray(r.rows)||!r.rows.length||r.rows.length>5000||!r.rows.every((x:PriceItem)=>x&&typeof x.name==="string"&&typeof x.option==="string"&&typeof x.status==="string"&&Number.isSafeInteger(x.price)&&x.price>=0)||!Number.isSafeInteger(r.products)||!Number.isSafeInteger(r.total)){
+    setMsg((shop==="cz"?"최고집":"초록청년")+" · "+(messages[r?.state]||"조회 실패. 확장 프로그램을 확인하세요."));return
+   }
+   priceMemory[shop]={rows:r.rows,partial:!!r.partial,products:r.products,total:r.total,query:p.query,at:new Date().toLocaleString("ko-KR",{timeZone:"Asia/Seoul"})};
+   setData({...priceMemory});setLimit(30);setMsg("");
+  };
+  init();document.addEventListener("pricesReady",init);document.addEventListener("pricesResult",receive);
+  return ()=>{if(pending.current)clearTimeout(pending.current.timer);pending.current=null;document.removeEventListener("pricesReady",init);document.removeEventListener("pricesResult",receive)};
+ },[]);
+ function begin(shop:"cz"|"flow"){
+  if(pending.current)return;
+  delete priceMemory[shop];setData({...priceMemory});setBusy(shop);setMsg("조회 중 · 임시 탭을 선택하지 마세요.");
+  pending.current={shop,query:q,timer:window.setTimeout(()=>{pending.current=null;setBusy("");setMsg("조회 응답이 없습니다. 확장 연결을 확인하세요.")},85000)};
+ }
+ const norm=(s:string)=>s.toLowerCase().replace(/\s+/g,"");
+ const rows=(["flow","cz"] as const).flatMap(shop=>(data[shop]?.rows||[]).filter(x=>norm(x.name+" "+x.option).includes(norm(q))).map(x=>({...x,shop})));
+ return <section className="shopPrices">
+  <header><strong>로그인 도매처 공급가</strong><span>조회 전용</span></header>
+  <p>위 상품명으로 검색합니다. 초록청년은 벤더 목록을 연 뒤 조회하세요. 최고집은 검색 결과 앞쪽 최대 6개 상품을 확인합니다.</p>
+  <div className="priceActions">
+   <button type="button" data-request={request.current} id="priceCZ" disabled={!ready||!!busy||!q} onClick={()=>begin("cz")}>최고집 검색</button>
+   <button type="button" data-request={request.current} id="priceFlow" disabled={!ready||!!busy} onClick={()=>begin("flow")}>초록청년 가격 불러오기</button>
+   <a href="https://app.orderflow.kr/seller/hub/vendors" target="_blank" rel="noopener noreferrer">벤더 목록 ↗</a>
+   <a href="https://partner.choigozip.co.kr/" target="_blank" rel="noopener noreferrer">최고집 로그인 ↗</a>
+  </div>
+  <div role="status">{!ready?"통합 조회 확장 2.1.0을 다시 로드하고 앱을 새로고침하세요.":msg}</div>
+  {(["cz","flow"] as const).map(k=>{const d=data[k];return d?<p key={k}><b>{k==="cz"?"최고집 · "+d.query:"초록청년"} {d.partial?"· 일부 조회":""}</b> · {k==="cz"?"목록":"전체"} {d.products}개 · 옵션 {d.rows.length}{k==="flow"?" / "+d.total:""}개 · {d.at} KST</p>:null})}
+  {(data.cz||data.flow)&&<><div className="priceCount">검색된 옵션 {rows.length}개 · 배송비 별도 확인 · 새로고침 시 조회 결과 초기화</div>
+   {rows.slice(0,limit).map((x,i)=><div key={i} className="supplierOption"><div><small>{x.shop==="cz"?"최고집":"초록청년"}</small><b>{x.name}</b><span>{x.option}</span></div><div><b>{x.price.toLocaleString("ko-KR")}원</b><span className={x.status.includes("품절")&&x.status!=="품절 표시 없음"?"sold":""}>{x.status||"상태 미확인"}</span></div></div>)}
+   {rows.length>limit&&<button type="button" onClick={()=>setLimit(limit+30)}>옵션 더 보기</button>}</>}
+ </section>
+}
+
 function OrderflowCard(){
  const [ready,setReady]=useState(false);
  const [state,setState]=useState("idle");
@@ -17485,7 +17537,7 @@ ${summaryRows.join("\n")}
       {activeMenu === "매핑관리" && mappingWorkspaceView === "catalogSearch" && (
         <section className="panel">
           <PanelHead
-            title={adminplusReplacementTargetLinkId ? "AdminPlus 업체·상품 교체" : adminplusEnrollmentTargetMappingId ? "AdminPlus 미연결 상품 편입" : "AdminPlus 전체 업체 상품검색"}
+            title={adminplusReplacementTargetLinkId ? "AdminPlus 업체·상품 교체" : adminplusEnrollmentTargetMappingId ? "AdminPlus 미연결 상품 편입" : "상품 검색 · API 및 로그인 도매처"}
             desc={adminplusReplacementTargetLinkId ? "공급가 감시 행의 엑셀매핑은 유지하고, 연결된 모든 AdminPlus 계정에서 새 업체·상품만 찾아 교체합니다." : adminplusEnrollmentTargetMappingId ? "쿠팡/토스 옵션ID와 엑셀매핑은 그대로 유지하고, 연결된 모든 AdminPlus 계정에서 신규로 연결할 업체·상품을 선택합니다." : "연결된 모든 AdminPlus API 업체 상품을 통합검색합니다. 기본값은 status=active 이면서 stock=unlimited인 상품만 표시하며 필요하면 전체 보기로 전환할 수 있습니다."}
           />
           {adminplusReplacementTargetLinkId ? (() => {
@@ -17508,14 +17560,14 @@ ${summaryRows.join("\n")}
               상품명 직접검색
               <input
                 autoFocus
-                value={adminplusGlobalSearchQuery}
+                id="supplyQuery" value={adminplusGlobalSearchQuery}
                 onChange={(event) => setAdminplusGlobalSearchQuery(event.target.value)}
                 onKeyDown={(event) => { if (event.key === "Enter") void searchAllAdminPlusProducts(); }}
                 placeholder="1글자 이상 입력하세요. 예: 배, 귤, 복숭아"
               />
             </label>
             <button type="button" className="btn-api" disabled={adminplusGlobalSearchBusy || !text(adminplusGlobalSearchQuery).trim()} onClick={() => void searchAllAdminPlusProducts()}>
-              {adminplusGlobalSearchBusy ? "전체 업체 검색중" : "전체 업체 상품검색"}
+              {adminplusGlobalSearchBusy ? "API 검색 중" : "API 업체 검색"}
             </button>
             <label className="checkbox-row">
               <input type="checkbox" checked={adminplusGlobalSearchActiveUnlimitedOnly} onChange={(event) => setAdminplusGlobalSearchActiveUnlimitedOnly(event.target.checked)} />
@@ -17525,7 +17577,7 @@ ${summaryRows.join("\n")}
               검색초기화
             </button>
           </div>
-          <p className="credential-message">{adminplusGlobalSearchMessage}</p>
+          <p className="credential-message">{adminplusGlobalSearchMessage}</p>{!adminplusReplacementTargetLinkId&&!adminplusEnrollmentTargetMappingId&&<ShopPrices query={adminplusGlobalSearchQuery}/>}
           {adminplusGlobalSearchRows.length > 0 ? (
             <div className="table-wrap">
               <table>
