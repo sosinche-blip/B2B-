@@ -232,3 +232,16 @@ body:has(main.sole){background:#f3f6f9!important;margin:0}
 #root .deskAnswer button{display:block;margin-top:10px}
 #root .parcelReview .deskLogin{display:flex;align-items:center;gap:9px;flex-wrap:wrap;font-weight:600;margin:0 0 14px;color:#114e51}
 #root .deskLogin input{width:20px;height:20px;accent-color:#00675e}
+
+#root .deskOffers{margin-top:14px;color:#183947}
+#root .deskTools{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:12px 0}
+#root .deskTools input{padding:12px;min-width:0;flex:1 1 210px;border:1px solid #a6bdc7;border-radius:10px}
+#root .deskPicked{background:#ecf8f5;padding:16px;border:1px solid #a8d8cf;border-radius:14px}
+#root .deskOffer{display:grid;align-items:center;grid-template-columns:minmax(0,1fr) minmax(120px,22%) auto;gap:14px;padding:15px 0;border-bottom:1px solid #dce6ed;line-height:1.5;overflow-wrap:anywhere}
+#root .deskOffer div{display:grid;gap:3px}
+#root .deskOffer small{color:#456274}
+#root .deskOffer b{font-size:1.15em;color:#00695f}
+#root .deskOffer button{min-height:44px}
+#root .deskAssistant .deskAnswer{color:#1b4350}
+@media(max-width:620px){#root .deskOffer{grid-template-columns:minmax(0,1fr) minmax(90px,34%);gap:8px}#root .deskOffer button{grid-column:1/-1}}
+#root .deskMode{display:flex;align-items:center;gap:8px;font-weight:600}#root .deskMode input{flex:none;width:20px;height:20px;accent-color:#00675e}

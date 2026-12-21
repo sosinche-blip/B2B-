@@ -1359,7 +1359,47 @@ function SupplierMonitor({w,alerts,cp,ts,maps}:{w:SupplierWatch;alerts:AdminPlus
 type PriceItem={name:string;option:string;price:number;status:string};
 type ShopPrice={rows:PriceItem[];at:string;query:string;partial:boolean;products:number;total:number};
 const priceMemory:Partial<Record<WatchShop,ShopPrice>>={};
-function ShopPrices({query,w,apiRows,apiBusy,apiMessage,only,setOnly,search,change,reset,stopApi}:{query:string;w:SupplierWatch;apiRows:AdminPlusGlobalCatalogRow[];apiBusy:boolean;apiMessage:string;only:boolean;setOnly:(v:boolean)=>void;search:()=>void;change:(v:string)=>void;reset:()=>void;stopApi:()=>void}){
+type DeskLine={shop:string,name:string,option:string,price:number,status:string,info:string}
+function deskIncludes(x:DeskLine,value:string){
+ const norm=(s:string)=>s.toLowerCase().replace(/(\d)\s+(kg|g|ml|l|개|팩|박스|봉)/g,"$1$2")
+ const hay=norm([x.info,x.name,x.option,x.shop].join(" "))
+ return norm(value.trim()).split(/\s+/).every(term=>{
+  if(!term)return true
+  if(/^\d+(?:\.\d+)?(?:kg|g|ml|l|개|팩|박스|봉)$/.test(term)){
+   return new RegExp("(^|[^0-9.])"+term.replace(".","\\.")+"(?![a-z])").test(hay)
+  }
+  return hay.includes(term)
+ })
+}
+function DeskOffers({lines,filter}:{lines:DeskLine[],filter:string}){
+ const [picked,pick]=useState<string[]>([]),[find,refine]=useState(""),[low,sort]=useState(false),[limit,more]=useState(24)
+ const offers=useMemo(()=>{
+  const seen=new Map<string,DeskLine>()
+  for(const x of lines)seen.set(JSON.stringify([x.shop,x.info,x.name,x.option,x.status,x.price]),x)
+  return [...seen]
+ },[lines])
+ const selected=offers.filter(([key])=>picked.includes(key))
+ const list=offers.filter(([,x])=>(filter==="전체"||x.shop===filter)&&deskIncludes(x,find))
+ if(low)list.sort(([,a],[,b])=>(a.price>0?a.price:Infinity)-(b.price>0?b.price:Infinity))
+ function item([key,x]:[string,DeskLine],pin=false){
+  const chosen=picked.includes(key)
+  return <article key={key} className="deskOffer">
+   <div><small>{x.shop==="API"?x.info||"API":x.shop}</small><strong>{x.name}</strong><span>{x.option||"옵션 정보 없음"}</span></div>
+   <div><small>{x.shop==="API"?"상품 단가":"옵션 공급가"}</small><b>{x.price>0?watchMoney(x.price):"가격 확인"}</b><span>{x.status||"상태 미확인"}</span></div>
+   <button type="button" disabled={!chosen&&picked.length>=4} aria-pressed={chosen} onClick={()=>pick(prev=>prev.includes(key)?prev.filter(k=>k!==key):prev.length<4?[...prev,key]:prev)}>{pin?"제외":chosen?"선택됨":"비교"}</button>
+  </article>
+ }
+ return <div className="deskOffers">
+  <p>최대 4행을 선택하세요. API 상품은 옵션 추가금이 다를 수 있습니다. 수량·배송비·재고를 확인하세요.</p>
+  {selected.length>0&&<section className="deskPicked"><strong>선택 비교 {selected.length} / 4</strong>{selected.map(r=>item(r,true))}<button type="button" onClick={()=>pick([])}>선택 해제</button></section>}
+  <div className="deskTools"><input aria-label="옵션과 업체로 결과 좁히기" placeholder="결과에서 검색 · 예) 300g" value={find} onChange={e=>{refine(e.target.value);more(24)}}/>
+  <button type="button" aria-pressed={low} onClick={()=>sort(!low)}>{low?"기본 순서로":"낮은 표시가순"}</button><strong>{list.length}행</strong></div>
+  {list.slice(0,limit).map(r=>item(r))}
+  {!list.length&&<p>조건에 맞는 결과가 없습니다. 업체 또는 옵션 필터를 확인하세요.</p>}
+  {list.length>limit&&<button type="button" onClick={()=>more(n=>n+24)}>24행 더 보기</button>}
+ </div>
+}
+function ShopPrices({desk,query,w,apiRows,apiBusy,apiMessage,only,setOnly,search,change,reset,stopApi}:{desk?:DeskProps;query:string;w:SupplierWatch;apiRows:AdminPlusGlobalCatalogRow[];apiBusy:boolean;apiMessage:string;only:boolean;setOnly:(v:boolean)=>void;search:(key?:string)=>void;change:(v:string)=>void;reset:()=>void;stopApi:()=>void}){
  const [ready,setReady]=useState(false),[busy,setBusy]=useState(false),[limit,setLimit]=useState(30);
  const [notes,note]=useState<Partial<Record<WatchShop,string>>>({});
  const [data,setData]=useState<Partial<Record<WatchShop,ShopPrice>>>({});
@@ -1381,7 +1421,7 @@ function ShopPrices({query,w,apiRows,apiBusy,apiMessage,only,setOnly,search,chan
     const value={rows:r.rows,partial:!!r.partial,products:r.products,total:r.total,query:p.query,at:new Date().toLocaleTimeString("ko-KR",{timeZone:"Asia/Seoul"})};
     priceMemory[shop]=value;
     setData(prev=>({...prev,[shop]:value}));
-    if(r.partial===false)void w.save(shop,r);
+    if(!desk&&r.partial===false)void w.save(shop,r);
     const hits=shop==="flow"?r.rows.filter((x:PriceItem)=>norm(x.name+" "+x.option).includes(norm(p.query))).length:r.rows.length;
     message=hits+"개 옵션"+(shop==="flow"?" / 조회 "+r.rows.length+"개":"")+" · "+value.at+(r.partial?" · 일부 조회, 기준가 유지":"");
    }
@@ -1391,12 +1431,12 @@ function ShopPrices({query,w,apiRows,apiBusy,apiMessage,only,setOnly,search,chan
   init();document.addEventListener("watchReady",init);document.addEventListener("catalogPiece",receive);
   return ()=>{if(pending.current)clearTimeout(pending.current.timer);pending.current=null;document.removeEventListener("watchReady",init);document.removeEventListener("catalogPiece",receive)};
  },[request]);
- function begin(){
+ function begin(term=q){
   if(pending.current)return;
   setData({});note({});
   if(!ready)return;
   setBusy(true);
-  pending.current={query:q,keys:new Set(shops),timer:window.setTimeout(()=>{
+  pending.current={query:term,keys:new Set(shops),timer:window.setTimeout(()=>{
    const missed=[...(pending.current?.keys||[])];pending.current=null;
    note(prev=>({...prev,...Object.fromEntries(missed.map(s=>[s,"응답 시간 초과"]))}));
    renew(Math.random().toString(36).slice(2));setBusy(false)
@@ -1417,18 +1457,26 @@ function ShopPrices({query,w,apiRows,apiBusy,apiMessage,only,setOnly,search,chan
  const combined=[...groups.flatMap(g=>g.slice(0,5)),...groups.flatMap(g=>g.slice(5))];
  const rows=combined.filter(x=>filter==="전체"||x.shop===filter);
  const clear=()=>{submit("");choose("전체");note({});setLimit(30);setData({});reset()};
- return <section className="shopPrices jointSearch"><p className="vendorScope">API 검색 제외 · 그로브, 산들리에</p>
-  <form onSubmit={e=>e.preventDefault()}>
+ const [cycle,bump]=useState(0)
+ return <>
+  {desk&&<DeskAssistant {...desk} ready={ready} request={request} waiting={waiting} run={key=>{
+    if(waiting||pending.current)return
+    choose("전체");submit(key);bump(n=>n+1);change(key);begin(key);search(key)
+  }}/>}
+  {(!desk||!!submitted)&&<section className="shopPrices jointSearch">
+  {desk&&<div className="deskTools"><strong>‘{submitted}’ 검색 결과</strong><button type="button" disabled={waiting} onClick={clear}>결과 닫기</button></div>}
+  <p className="vendorScope">API 검색 제외 · 그로브, 산들리에</p>
+  {!desk&&<form onSubmit={e=>e.preventDefault()}>
    <input autoFocus id="supplyQuery" aria-label="상품명 직접검색" placeholder="상품명 입력 후 Enter" readOnly={waiting} value={query} onChange={e=>{submit("");note({});choose("전체");change(e.target.value)}}/>
    <button type="submit" id={ready?"priceCZ":undefined} data-request={request} data-more="yes" data-stream="yes" disabled={waiting||!q} onClick={e=>{
     e.preventDefault();if(waiting||!q)return;
-    submit(q);choose("전체");setLimit(30);
+    submit(q);choose("전체");setLimit(30);bump(n=>n+1);
     begin();
     search();
    }}>{waiting?"조회 중…":ready?"통합 검색":"API 검색"}</button>
    <button type="button" disabled={waiting} onClick={clear}>초기화</button>
-  </form>
-  <label className="jointCheck"><input type="checkbox" checked={only} disabled={waiting} onChange={e=>{setOnly(e.target.checked);submit("");choose("전체")}}/> API 판매 중 · 재고 무제한만 보기</label>
+  </form>}
+  {desk?<p>API 조건 · {only?"판매 중 · 재고 무제한":"전체"} (상품 검색 메뉴에서 변경)</p>:<label className="jointCheck"><input type="checkbox" checked={only} disabled={waiting} onChange={e=>{setOnly(e.target.checked);submit("");choose("전체")}}/> API 판매 중 · 재고 무제한만 보기</label>}
   {!ready&&<p>로그인 업체를 함께 검색하려면 Chrome 통합 조회 2.6.0을 켜고 새로고침하세요.</p>}
   {submitted&&<p>API · {apiMessage}</p>}
   {apiBusy&&<button type="button" onClick={stopApi}>남은 API 조회 중지 · 받은 결과 유지</button>}
@@ -1436,7 +1484,7 @@ function ShopPrices({query,w,apiRows,apiBusy,apiMessage,only,setOnly,search,chan
   <div className="priceActions">
   {["전체","API","최고집","몬딱제주","월억도전","초록청년"].map((s,i)=><button type="button" key={s} className="supplierCount24" aria-pressed={s===filter} onClick={()=>{choose(s);setLimit(30)}}>{s} {(i===0?combined.length:groups[i-1].length)}{i===1?"상품":i>1?"옵션":"행"}</button>)}
   </div>
-  <details><summary>도매처 로그인 · 자동 조회</summary>
+  <details><summary>{desk?"도매처 로그인":"도매처 로그인 · 자동 조회"}</summary>
    <div className="priceActions">
    <a href="https://monttakjeju.com/admin/partner-product" target="_blank" rel="noopener noreferrer">몬딱제주 ↗</a>
    <a href="https://walldob2b.com/" target="_blank" rel="noopener noreferrer">월억도전 ↗</a>
@@ -1444,13 +1492,12 @@ function ShopPrices({query,w,apiRows,apiBusy,apiMessage,only,setOnly,search,chan
    <a href="https://app.orderflow.kr/seller/hub/vendors" target="_blank" rel="noopener noreferrer">벤더 목록 ↗</a>
 
    </div>
-   <WatchControls w={w} query={q} busy={waiting}/>
+   {!desk&&<WatchControls w={w} query={q} busy={waiting}/>}
   </details>
-  {rows.length>0&&<p>API는 상품 단가, 로그인 도매처는 옵션별 공급가입니다. 수량과 배송비를 확인하세요.</p>}
+
   {!waiting&&submitted&&!rows.length&&<p>현재 표시할 결과가 없습니다. 업체별 조회 상태를 확인하세요.</p>}
-  {rows.slice(0,limit).map((x,i)=><div key={i} className="supplierOption"><div><small>{x.shop} {x.info}</small><b>{x.name}</b><span>{x.option}</span></div><div><b>{watchMoney(x.price)}</b><span className={x.status==="품절"?"sold":""}>{x.status||"상태 미확인"}</span></div></div>)}
-  {rows.length>limit&&<button type="button" onClick={()=>setLimit(limit+30)}>더 보기 · {limit} / {rows.length}</button>}
- </section>
+  {!!combined.length&&<DeskOffers key={cycle} lines={combined} filter={filter}/>}
+ </section>}</>
 }
 
 function OrderflowCard(){
@@ -1507,7 +1554,17 @@ function parcelCompare(rows:ParcelRow[],{orders,invoices,history}:ParcelProps,co
   const dup=(why:string)=>out(why,"중복·기존")
   if(r.track&&count.get("t"+r.track)!>1)return dup("같은 송장 여러 행")
   if(count.get(r.shop+":"+r.id)!>1)return dup("도매처 주문 여러 행")
-  if(!r.market)return r.track&&used.has(r.track)?dup("앱에 있는 송장"):out("판매처 주문번호 없음")
+  if(!r.market){
+   if(r.track&&used.has(r.track)){
+    const linked=[...orders,...local].filter(x=>way(orderTrackingText(x))===r.track)
+    const ids=new Set([...linked,...invoices.filter(x=>way(x.trackingNo)===r.track)].map(x=>x.channel+"|"+clean(x.orderNo)))
+    return dup(ids.size===1?"기존 송장번호 일치 · 주문 확인":"한 송장에 여러 주문")
+   }
+   if(/취소|반품|환불|교환/.test(r.status))return out("취소·반품 등","대조 제외")
+   if(!r.track||r.unclear)return out("송장 정보 확인")
+   const hints=complete?orders.filter(o=>isPreparingStatus(o.channel,o.orderStatus)&&history.some(h=>!!clean(h.orderNo)&&h.channel===o.channel&&clean(h.orderNo)===clean(o.orderNo)&&clean(h.vendorName)===shopLabel(r.shop)&&!!clean(h.optionId)&&clean(h.optionId)===clean(o.optionId))):[]
+   return out(hints.length?"주문번호 없음 · 같은 업체 발주 "+hints.length+"행 확인 필요":"판매처 주문번호 없음")
+  }
   if(count.get("o"+r.market)!>1||os.length>1)return dup("주문번호 여러 행")
   const prior=invoices.filter(i=>clean(i.orderNo)===r.market)
   const saved=local.filter(x=>clean(x.orderNo)===r.market)
@@ -1542,17 +1599,22 @@ function parcelMarketRows(result:ApiResult,channel:Channel){
 type ParcelSource={load:(c:Channel,signal:AbortSignal)=>Promise<OrderRow[]>}
 function deskIntent(input:string){
  const q=input.trim().replace(/\s+/g," ")
- if(/결제|발주|등록|저장|삭제|취소|변경|수정|전송|실행|발행|업로드|주문해|주문 해|비밀번호|토큰/.test(q))return {action:"blocked"}
- if(/^(오늘 |오늘의 )?(주문|상품준비중|준비중)( 현황| 주문)?( 조회| 확인| 보여| 알려)?(해|해줘|해 줘|줘| 줘)?$/.test(q))return {action:"orders"}
+ if(/결제|발주|등록|저장|삭제|취소|변경|수정|전송|실행|발행|업로드|주문해|주문 해|비밀번호|토큰|비번|전화|주소|인증|계좌|이메일|연락처|아이디|고객|수취인|수령인|쿠폰|구매|주문 넣|환불|교환|반품|로그아웃/.test(q.replace(/\s/g,""))||q.replace(/\D/g,"").length>=7)return {action:"blocked"}
  if(/송장|운송장|배송조회|배송 조회/.test(q))return {action:"shipment"}
- if(/로그인|로그아웃|최고집 연결/.test(q))return {action:"login"}
- if(/가격 변동|가격변동|가격 감시|품절|변동 확인/.test(q))return {action:"watch"}
- const keyword=q.match(/^(?:상품 )?(.+?)\s*(?:검색|찾아)(?:해줘|해 줘|줘| 줘)?$/)?.[1]?.trim()
- if(keyword&&/^[가-힣a-zA-Z0-9 .()_-]{1,35}$/.test(keyword))return {action:"search",keyword}
+ if(/로그인|최고집 연결/.test(q))return {action:"login"}
+ if(/가격\s*(변동|감시)|품절|변동 확인|가격 알림/.test(q))return {action:"watch"}
+ if(/상품\s*준비\s*중|준비중|주문/.test(q))return {action:"orders"}
+ const keyword=q.match(/^(?:상품\s+)?(.+?)\s*(?:가격\s*비교|공급가\s*비교|통합\s*검색|검색|찾아|비교|공급가|가격)(?:해줘|해 줘|줘| 줘|해| 알려줘| 보여줘)?[?？]?$/)?.[1]?.trim()
+ if(keyword&&/[가-힣a-zA-Z]/.test(keyword)&&/^[가-힣a-zA-Z0-9 .()_-]{1,35}$/.test(keyword))return {action:"search",keyword}
  return {action:"unknown"}
 }
-function DeskAssistant({load,open,alerts,unread}:{load:ParcelSource["load"],open:(key:string,word?:string)=>void,alerts:number,unread:number}){
+type DeskProps={load:ParcelSource["load"],open:(key:string,word?:string)=>void,alerts:number,unread:number}
+function DeskAssistant({load,open,alerts,unread,ready,request,waiting,run}:{ready:boolean,request:string,waiting:boolean,run:(s:string)=>void}&DeskProps){
  const [q,setQ]=useState(""),[reply,setReply]=useState("원하는 업무를 선택하거나 아래에 입력하세요."),[next,setNext]=useState(""),[word,setWord]=useState(""),[busy,setBusy]=useState(false)
+ const [productMode,mode]=useState(false)
+ const inputText=productMode&&q.trim()?q.trim()+" 검색":q
+ const intentNow=deskIntent(inputText)
+ const wordNow=intentNow.action==="search"?intentNow.keyword||"":""
  const active=useRef<AbortController|null>(null)
  useEffect(()=>()=>{active.current?.abort();active.current=null},[])
  async function ask(value:string){
@@ -1579,7 +1641,7 @@ function DeskAssistant({load,open,alerts,unread}:{load:ParcelSource["load"],open
    return
   }
   if(intent.action==="watch")setReply("앱에 표시된 미확인 변동\nAdminPlus "+alerts+"건 · 로그인 업체 "+unread+"건")
-  if(intent.action==="search"){setWord(intent.keyword||"");setReply("‘"+intent.keyword+"’ 검색을 준비했습니다. 상품 검색 화면에서 검색을 눌러 주세요.")}
+  if(intent.action==="search"&&intent.keyword){run(intent.keyword);setReply("‘"+intent.keyword+"’ "+(ready?"통합 검색":"API 검색")+"을 요청했습니다. 아래에서 업체별 결과를 확인하세요.")}
   if(intent.action==="login")setReply("최고집만 확인하려면 도매처 관리에서 ‘최고집 현황 조회’를 누르세요. 송장 조회와 함께 확인하려면 아래에서 1회 재로그인을 선택하세요.")
   if(intent.action==="shipment")setReply("아래 ‘상품준비중 주문·송장 대조’를 누르면 판매처 2곳과 도매처 4곳을 함께 조회합니다.")
   setNext(intent.action)
@@ -1587,14 +1649,16 @@ function DeskAssistant({load,open,alerts,unread}:{load:ParcelSource["load"],open
  return <section className="deskAssistant">
   <div className="deskTop"><h2>무엇을 확인할까요?</h2><span>조회 전용 · 기본 명령</span></div>
   <div className="deskChips">{["상품준비중 조회","송장 확인","가격 변동","최고집 로그인"].map(v=><button type="button" disabled={busy} key={v} onClick={()=>void ask(v)}>{v}</button>)}</div>
-  <form onSubmit={e=>{e.preventDefault();void ask(q)}}>
-    <input aria-label="업무 입력" maxLength={60} autoComplete="off" placeholder="예) 곱창김 검색" value={q} onChange={e=>setQ(e.target.value)}/>
-    <button type="submit" disabled={busy||!q.trim()}>확인</button>
+  <label className="deskMode"><input type="checkbox" checked={productMode} onChange={e=>{mode(e.target.checked);setQ("")}}/>상품명만 입력해서 검색</label>
+  <form onSubmit={e=>e.preventDefault()}>
+    <input type="hidden" id="supplyQuery" value={wordNow} readOnly/>
+    <input aria-label="업무 입력" maxLength={productMode?35:60} autoComplete="off" placeholder={productMode?"예) 곱창김":"예) 곱창김 검색"} value={q} onChange={e=>setQ(e.target.value)}/>
+    <button type="submit" disabled={busy||!q.trim()||productMode&&!wordNow||!!wordNow&&waiting} id={wordNow&&ready?"priceCZ":undefined} data-request={request} data-more="yes" data-stream="yes" onClick={e=>{e.preventDefault();void ask(inputText)}}>{wordNow?(waiting?"조회 중…":ready?"통합 검색":"API 검색"):"확인"}</button>
   </form>
   <div role="status" className="deskAnswer">{reply}
-    {["watch","search","login"].includes(next)&&<button type="button" onClick={()=>open(next,word)}>{next==="watch"?"가격 감시 열기":next==="search"?"상품 검색 열기":"도매처 관리 열기"} ↗</button>}
+    {["watch","login"].includes(next)&&<button type="button" onClick={()=>open(next,word)}>{next==="watch"?"가격 감시 열기":next==="search"?"상품 검색 열기":"도매처 관리 열기"} ↗</button>}
   </div>
-  <small>입력한 문장은 이 화면에서만 처리합니다. 비밀번호나 고객 정보는 입력하지 마세요.</small>
+  <small>상품 검색 시 검색어가 조회 업체로 전달됩니다. 비밀번호·고객 정보는 입력하지 마세요.</small>
  </section>
 }
 
@@ -17300,14 +17364,9 @@ ${summaryRows.join("\n")}
         </section>
       )}
 
-      {activeMenu==="업무비서" && <DeskAssistant load={loadParcelMarket} alerts={openAdminPlusPriceAlerts.length} unread={supplierWatch.book.events.filter(x=>!x.seen).length}
-       open={(key,word)=>{
-        if(key==="login")setActiveMenu("도매처")
-        else if(key==="watch")openMappingWorkspace("adminplus")
-        else if(key==="search"&&word&&!adminplusGlobalSearchBusy){setAdminplusGlobalSearchQuery(word);setAdminplusGlobalSearchRows([]);setAdminplusGlobalSearchMessage("");openMappingWorkspace("catalogSearch")}
-        else setMessage("기존 상품 검색이 끝나면 다시 열어 주세요.")
-        window.scrollTo(0,0)
-       }}/>}
+      {activeMenu==="업무비서" && <ShopPrices stopApi={()=>catalogStop.current?.abort()} w={supplierWatch} query={adminplusGlobalSearchQuery} apiRows={adminplusGlobalSearchRows} apiBusy={adminplusGlobalSearchBusy} apiMessage={adminplusGlobalSearchMessage} only={adminplusGlobalSearchActiveUnlimitedOnly} setOnly={setAdminplusGlobalSearchActiveUnlimitedOnly} change={setAdminplusGlobalSearchQuery} search={key=>void searchAllAdminPlusProducts(key)} reset={()=>{setAdminplusGlobalSearchQuery("");setAdminplusGlobalSearchRows([]);setAdminplusGlobalSearchMessage("")}} desk={{load:loadParcelMarket,alerts:openAdminPlusPriceAlerts.length,unread:supplierWatch.book.events.filter(x=>!x.seen).length,
+       open:key=>{if(key==="login")setActiveMenu("도매처");else openMappingWorkspace("adminplus");window.scrollTo(0,0)}
+       }}/> }
       {(activeMenu==="업무비서"||activeMenu==="도매처") && <ParcelReview load={loadParcelMarket} orders={orders} invoices={invoiceRecords} history={purchaseHistory}/>}
       {activeMenu==="도매처" && <VendorReadOnly accounts={adminplusAccounts} busy={adminplusCredentialBusy} openSettings={()=>{setActiveMenu("운영설정");window.scrollTo(0,0)}}/>}
       {activeMenu === "간편운영" && (
