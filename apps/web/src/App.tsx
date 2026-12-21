@@ -1226,31 +1226,133 @@ function watchDiff(a:number,b:number){
  const sign=b>a?"+":"";
  return sign+watchMoney(b-a)+(a>0?" ("+sign+((b-a)*100/a).toFixed(1)+"%)":"");
 }
-function SupplierMonitor({w,alerts}:{w:SupplierWatch;alerts:AdminPlusPriceAlert[]}){
+type SaleChoice={channel:Channel;id:string;title:string;source:string};
+type SaleWatch=SaleChoice&{supplier:string;label:string};
+const saleWatchKey="sosinche.sale.watch.v1";
+const supplyId=(x:WatchItem)=>JSON.stringify([x.shop,x.product,x.option]);
+const supplyLabel=(x:WatchItem)=>[shopLabel(x.shop),x.name,x.option].join(" · ");
+const saleId=(x:SaleChoice)=>JSON.stringify([x.channel,x.id]);
+const saleLabel=(x:SaleChoice)=>[x.channel,x.title,"옵션 "+x.id].join(" · ");
+function saleChoices(cp:CoupangOptionMasterRow[],ts:TossOptionIdRow[],maps:MappingRow[]){
+ const list=new Map<string,SaleChoice>(),conflicts=new Set<string>();
+ function put(channel:Channel,raw:string,title:string,source:string){
+  const id=cleanId(raw);
+  if(!id||!title.trim())return;
+  const v={channel,id,title:title.trim(),source},k=saleId(v),old=list.get(k);
+  if(old&&old.title!==v.title){if(source!=="엑셀 매핑"||old.source===source)conflicts.add(k)}
+  if(!old)list.set(k,v);
+ }
+ for(const x of cp)put("쿠팡",x.optionId,[x.productName,x.optionName].filter(Boolean).join(" / "),"쿠팡 기준표");
+ for(const x of ts)put("토스",x.optionId,[x.productName,x.itemName].filter(Boolean).join(" / "),"토스 기준표");
+ for(const x of maps)if(x.channel==="토스"||x.channel==="쿠팡")put(x.channel,x.optionId,[x.vendorName,x.vendorProductName].filter(Boolean).join(" / "),"엑셀 매핑");
+ for(const k of conflicts)list.delete(k);
+ return {list,conflicts:conflicts.size};
+}
+function readSales():SaleWatch[]{
+ const a=JSON.parse(localStorage.getItem(saleWatchKey)??"[]");
+ if(!Array.isArray(a)||a.some(v=>!v||!["쿠팡","토스"].includes(v.channel)||!["id","title","source","supplier","label"].every(k=>typeof v[k]==="string"&&v[k]))||new Set(a.map(saleId)).size!==a.length)throw Error();
+ return a;
+}
+function changeSale(a:SaleWatch[],v:SaleWatch,remove:boolean){
+ const old=a.find(x=>saleId(x)===saleId(v));
+ if(remove){
+  if(!old||JSON.stringify(old)!==JSON.stringify(v))throw Error();
+  return a.filter(x=>x!==old);
+ }
+ if(old)throw Error();
+ return [...a,v];
+}
+function useSales(){
+ const [sales,set]=useState<SaleWatch[]>([]),[error,fail]=useState(""),[busy,lock]=useState(false);
+ useEffect(()=>{
+  const sync=()=>{try{set(readSales());fail("")}catch{fail("판매 연결 기록을 읽을 수 없습니다. 기존 기록을 유지합니다.")}};
+  const listener=(e:StorageEvent)=>{if(!e.key||e.key===saleWatchKey)sync()};
+  sync();window.addEventListener("storage",listener);return ()=>window.removeEventListener("storage",listener)
+ },[]);
+ async function edit(v:SaleWatch,remove=false){
+  if(busy||!window.confirm([remove?"이 감시 연결을 해제할까요?":"이 두 옵션을 가격·품절 감시용으로 연결할까요?",v.label,saleLabel(v),"판매가와 발주 설정은 유지됩니다."].join("\n")))return false;
+  lock(true);
+  try{
+   await navigator.locks.request(saleWatchKey,async()=>{
+    if(!remove){
+     const row=watchRead().items[v.supplier];
+     if(!row||row.missing||supplyLabel(row)!==v.label)throw Error();
+    }
+    const next=changeSale(readSales(),v,remove);
+    localStorage.setItem(saleWatchKey,JSON.stringify(next));set(next);fail("");
+   });
+   return true;
+  }catch{fail("연결을 저장하지 못했습니다. 다른 탭의 변경, 옵션 상태와 저장 공간을 확인하세요.");return false}
+  finally{lock(false)}
+ }
+ return {sales,error,busy,edit};
+}
+type SalesContext={state:ReturnType<typeof useSales>;choices:Map<string,SaleChoice>;items:WatchBook["items"]};
+function SalePicker({item,ctx}:{item:WatchItem;ctx:SalesContext}){
+ const [open,toggle]=useState(false),[search,find]=useState(""),[channel,pick]=useState<Channel>("쿠팡"),[n,limit]=useState(8);
+ const terms=search.trim().toLowerCase().split(/\s+/);
+ const options=open?[...ctx.choices.values()].filter(v=>v.channel===channel&&terms.every(t=>saleLabel(v).toLowerCase().includes(t))):[];
+ return <div className="salePicker">
+ <button type="button" aria-expanded={open} onClick={()=>toggle(!open)}>{open?"연결 창 닫기":"판매상품 연결"}</button>
+ {open&&<div><strong>{supplyLabel(item)}</strong>
+ <div>{(["쿠팡","토스"] as const).map(c=><button type="button" key={c} aria-pressed={channel===c} onClick={()=>{pick(c);find("");limit(8)}}>{c}</button>)}</div>
+ <input aria-label="판매상품 검색" placeholder="상품명, 중량 또는 판매 옵션 ID" value={search} onChange={e=>{find(e.target.value);limit(8)}}/>
+ <p>검색 {options.length}건 · 단위와 수량을 확인하세요. 매핑 자료에는 도매처 상품명이 표시됩니다.</p>
+ {options.slice(0,n).map(v=>{
+ const used=ctx.state.sales.find(x=>saleId(x)===saleId(v));
+ return <div className="saleLine" key={saleId(v)}><div>{saleLabel(v)}<small>{v.source}</small></div>
+ {used?<span>{used.supplier===supplyId(item)?"이미 연결됨":"기존 연결 · "+used.label}</span>:<button type="button" disabled={ctx.state.busy} onClick={async()=>{if(await ctx.state.edit({...v,supplier:supplyId(item),label:supplyLabel(item)}))toggle(false)}}>연결</button>}</div>})}
+ {options.length>n&&<button type="button" onClick={()=>limit(n+20)}>판매상품 더 보기</button>}
+ {!options.length&&<p>검색어를 바꾸거나 엑셀 매핑에서 옵션 ID를 확인하세요.</p>}</div>}
+ </div>
+}
+function SaleLines({links,ctx,history}:{links:SaleWatch[];ctx:SalesContext;history:boolean}){
+ if(!links.length)return null;
+ return <div className="saleLines"><strong>{history?"현재 연결된 판매상품":"판매상품"} {links.length}개</strong>
+ {links.map(v=>{
+ const now=ctx.choices.get(saleId(v)),row=ctx.items[v.supplier];
+ return <div className="saleLine" key={saleId(v)}><div>{saleLabel(v)}
+ {(!now||now.title!==v.title)&&<small className="rise">{now?"판매상품명 재확인 · "+now.title:"판매 기준표에서 미확인"}</small>}
+ {(!row||row.missing||supplyLabel(row)!==v.label)&&<small className="rise">도매 옵션 재확인 · {v.label}</small>}</div>
+ {!history&&<button type="button" disabled={ctx.state.busy} onClick={()=>void ctx.state.edit(v,true)}>연결 해제</button>}</div>
+ })}</div>
+}
+function SupplierMonitor({w,alerts,cp,ts,maps}:{w:SupplierWatch;alerts:AdminPlusPriceAlert[];cp:CoupangOptionMasterRow[];ts:TossOptionIdRow[];maps:MappingRow[] }){
  const [tab,select]=useState("변동"),[q,setQ]=useState(""),[limit,more]=useState(10);
+ const state=useSales(),catalog=useMemo(()=>saleChoices(cp,ts,maps),[cp,ts,maps]);
+ const ctx={state,choices:catalog.list,items:w.book.items};
+ const bySupply=new Map<string,SaleWatch[]>();
+ for(const v of state.sales)bySupply.set(v.supplier,[...(bySupply.get(v.supplier)||[]),v]);
+ const linked=(x:WatchItem)=>bySupply.get(supplyId(x))||[];
  const all=Object.values(w.book.items).sort((a,b)=>Number(b.status==="품절")-Number(a.status==="품절"));
  const matches=(s:string)=>s.toLowerCase().includes(q.trim().toLowerCase());
  const api=alerts.filter(x=>matches([x.vendorName,x.productName,x.optionId,x.alertKind].join(" ")));
- const rows:WatchItem[]=(tab==="변동"?w.book.events:all).filter(x=>matches([shopLabel(x.shop),x.name,x.option,x.status,(x as WatchEvent).reason].join(" ")));
+ const rows:WatchItem[]=(tab==="변동"?w.book.events:all).filter(x=>(tab!=="연결 관리"||linked(x).length>0)&&matches([shopLabel(x.shop),x.name,x.option,x.status,(x as WatchEvent).reason,...linked(x).map(saleLabel)].join(" ")));
  const count=tab==="API 알림"?api.length:rows.length;
  const unseen=w.book.events.filter(x=>!x.seen).length;
  return <div className="watchDesk">
  <h3>공급가·품절 감시</h3>
  <p>로그인 업체는 이 브라우저에 최초 공급가와 최근 변동 500건을 보관합니다. 미확인은 품절로 집계하지 않습니다.</p>
- <div className="watchTabs">{["변동","옵션","API 알림"].map((t,i)=><button type="button" key={t} aria-pressed={tab===t} onClick={()=>{select(t);more(10)}}>{t} {[unseen,all.length,alerts.length][i]}{i===0?"건 미확인":""}</button>)}</div>
- <input aria-label="감시 목록 검색" placeholder="업체명, 상품명, 옵션 또는 상태" value={q} onChange={e=>{setQ(e.target.value);more(10)}}/>
+ <div className="watchTabs">{["변동","옵션","연결 관리","API 알림"].map((t,i)=><button type="button" key={t} aria-pressed={tab===t} onClick={()=>{select(t);setQ("");more(10)}}>{t} {[unseen,all.length,state.sales.length,alerts.length][i]}{i===0?"건 미확인":""}</button>)}</div>
+ <input aria-label="감시 목록 검색" placeholder="도매처, 판매상품, 옵션 ID 또는 상태" value={q} onChange={e=>{setQ(e.target.value);more(10)}}/>
+ {state.error&&<p role="alert">{state.error}</p>}
+ {tab==="연결 관리"&&<><p>연결한 판매 옵션 {state.sales.length}개 · 현재 품절에 연결된 판매 옵션 {state.sales.filter(v=>{const x=w.book.items[v.supplier];return x&&!x.missing&&x.status==="품절"}).length}개</p>
+ {state.sales.filter(v=>!w.book.items[v.supplier]&&matches(v.label+" "+saleLabel(v))).map(v=><article key={saleId(v)}>{v.label}<SaleLines links={[v]} ctx={ctx} history={false}/></article>)}</>}
  {tab==="API 알림"?<><p>API 알림 처리는 아래 기존 관리 화면을 이용하세요.</p>{api.slice(0,limit).map(x=><article key={x.id}><strong>{x.vendorName} · {x.alertKind||"가격변동"}</strong><div>{x.productName} · {x.channel} {x.optionId}</div>{(!x.alertKind||x.alertKind==="가격변동")&&<b>{watchMoney(x.oldPrice)} → {watchMoney(x.newPrice)} {watchDiff(x.oldPrice,x.newPrice)}</b>}</article>)}</>:<>
+ {(tab==="옵션"||tab==="연결 관리")&&<p>옵션별로 판매상품을 선택하세요. 감시 연결은 이 브라우저에만 저장되며 판매가와 발주 설정은 유지됩니다. {catalog.conflicts>0?"이름이 다른 중복 ID "+catalog.conflicts+"개 제외":""}</p>}
  {tab==="옵션"&&<p>마지막 조회 기준 품절 {all.filter(x=>!x.missing&&x.status==="품절").length}개 · 이전가는 마지막 가격 변경 직전 값입니다.</p>}
  {rows.slice(0,limit).map((x,i)=>{
   const event=tab==="변동"?x as WatchEvent:null;
-  return <article key={i}><strong>{shopLabel(x.shop)} · {event?.reason||(x.missing?"목록 미확인":x.status||"상태 미확인")}</strong>
+  return <article key={event?i:supplyId(x)}><strong>{shopLabel(x.shop)} · {event?.reason||(x.missing?"목록 미확인":x.status||"상태 미확인")}</strong>
   <div>{x.name} · {x.option}</div>
   <span>최초 {watchMoney(x.first)} · 이전 {watchMoney(x.prev)} → {x.missing?"마지막 확인 ":""}{watchMoney(x.price)}</span>
   <b className={x.price>x.prev?"rise":"fall"}> {watchDiff(x.prev,x.price)}</b>
   <small>{x.at} KST {event&&!event.missing?" · "+x.status:""}</small>
+  <SaleLines links={linked(x)} ctx={ctx} history={!!event}/>
+  {!event&&!x.missing&&<SalePicker item={x} ctx={ctx}/>}
   {event&&(event.seen?"확인 완료":<button type="button" onClick={()=>w.save(undefined,undefined,[event])}>확인</button>)}</article>})}
  </>}
- {!count&&<p>{tab==="변동"&&!q?"기록된 변동이 없습니다. 상품 검색에서 첫 조회를 하면 기준가가 저장됩니다.":"표시할 항목이 없습니다."}</p>}
+ {!count&&!(tab==="연결 관리"&&state.sales.some(v=>!w.book.items[v.supplier]))&&<p>{tab==="변동"&&!q?"기록된 변동이 없습니다. 상품 검색에서 첫 조회를 하면 기준가가 저장됩니다.":"표시할 항목이 없습니다."}</p>}
  {count>limit&&<button type="button" onClick={()=>more(limit+20)}>더 보기 · {limit} / {count}</button>}
  <WatchControls w={w}/></div>
 }
@@ -17361,7 +17463,7 @@ ${summaryRows.join("\n")}
 
       {activeMenu === "매핑관리" && mappingWorkspaceView === "adminplus" && (
         <section className="panel">
-          <SupplierMonitor w={supplierWatch} alerts={openAdminPlusPriceAlerts}/><PanelHead title="어드민플러스 API 상품매칭" desc="쿠팡·토스의 기존 옵션ID 매핑을 어드민플러스 실제 상품·옵션과 연결하고 공급가 변동을 감시합니다." />
+          <SupplierMonitor cp={currentCoupangOptionMasterRows} ts={tossOptionIdRows} maps={mappings===DEFAULT_MAPPINGS?[]:mappings} w={supplierWatch} alerts={openAdminPlusPriceAlerts}/><PanelHead title="어드민플러스 API 상품매칭" desc="쿠팡·토스의 기존 옵션ID 매핑을 어드민플러스 실제 상품·옵션과 연결하고 공급가 변동을 감시합니다." />
           <section className="info-box">
             <strong>업체 발주방식 구분</strong>
             <p className="muted">AdminPlus 계정이 연결되고 자동발주가 켜진 업체는 API 발주, 나머지는 기존 수동/엑셀 발주를 유지합니다. API 업체 주문은 수동 발주파일에서 자동 제외해 중복발주를 막습니다.</p>

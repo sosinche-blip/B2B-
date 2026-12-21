@@ -179,3 +179,11 @@ body:has(main.sole){background:#f3f6f9!important;margin:0}
 #root .watchDesk .rise{color:#b83c20}
 #root .watchDesk .fall,#root .watchDesk strong{color:#006e64}
 #root .watchTools{border-top:1px solid #dce7eb;margin-top:12px;padding-top:8px}
+
+#root .salePicker,#root .saleLines{margin:10px 0;padding:10px 14px;border-radius:12px;background:#f0f8f7;overflow-wrap:anywhere}
+#root .salePicker:has(>button[aria-expanded=false]){padding:0;background:none}
+#root .saleLine{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;border-top:1px solid #d2e6e4;padding:9px 0}
+#root .saleLine>div{flex:1 1 210px;min-width:0}
+#root .saleLine small{margin:2px 0}
+#root .salePicker button,#root .saleLine button{background:white;color:#095553;border:1px solid #98c7c2}
+#root .salePicker .saleLine button{background:#086761;color:white}
