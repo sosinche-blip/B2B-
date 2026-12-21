@@ -245,3 +245,22 @@ body:has(main.sole){background:#f3f6f9!important;margin:0}
 #root .deskAssistant .deskAnswer{color:#1b4350}
 @media(max-width:620px){#root .deskOffer{grid-template-columns:minmax(0,1fr) minmax(90px,34%);gap:8px}#root .deskOffer button{grid-column:1/-1}}
 #root .deskMode{display:flex;align-items:center;gap:8px;font-weight:600}#root .deskMode input{flex:none;width:20px;height:20px;accent-color:#00675e}
+
+#root .deskProfit{color:#10344a;line-height:1.55}
+#root .deskProfit .dealFields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:12px 0}
+#root .deskProfit .dealFields label{display:grid;gap:4px;font-size:.92em;font-weight:600}
+#root .deskProfit .dealFields input{font:inherit;font-variant-numeric:tabular-nums;width:100%;min-width:0;box-sizing:border-box;background:white;border:1px solid #96b9bb;padding:10px 8px;border-radius:10px}
+#root .deskProfit input[aria-invalid=true]{border-color:#bd3528}
+#root .deskProfit .dealGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,370px),1fr));gap:12px}
+#root .deskProfit article{padding:16px;border-radius:14px;background:white;border:1px solid #c7dede;overflow-wrap:anywhere}
+#root .deskProfit article header{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;position:static;background:white}
+#root .deskProfit .dealValue{font-variant-numeric:tabular-nums;margin:8px 0;background:#f2f7fb;padding:10px;border-radius:9px}
+#root .dealValue small{display:block}
+#root .deskProfit [data-loss=yes]{color:#af2a24;background:#fff1ec}
+#root .deskProfit .dealCheck{display:flex;align-items:center;gap:8px}
+#root .deskProfit .dealCheck input{accent-color:#05675f;width:20px;height:20px;flex:none}
+#root .deskProfit .dealSummary{background:#103849;color:white;padding:14px;margin:14px 0;border-radius:12px}
+#root .deskProfit .dealSummary strong{color:#a2f6de}
+#root .deskRecent{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:12px 0}
+#root .deskRecent button{padding:10px;border:1px solid #a7cdce;background:#eff8fa;color:#114a53;border-radius:10px}
+@media(max-width:520px){#root .deskProfit .dealFields{grid-template-columns:1fr 1fr}#root .deskProfit .dealFields label:first-child{grid-column:1/-1}}

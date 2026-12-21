@@ -1361,16 +1361,83 @@ type ShopPrice={rows:PriceItem[];at:string;query:string;partial:boolean;products
 const priceMemory:Partial<Record<WatchShop,ShopPrice>>={};
 type DeskLine={shop:string,name:string,option:string,price:number,status:string,info:string}
 function deskIncludes(x:DeskLine,value:string){
- const norm=(s:string)=>s.toLowerCase().replace(/(\d)\s+(kg|g|ml|l|개|팩|박스|봉)/g,"$1$2")
+ const norm=(s:string)=>s.toLowerCase().replace(/(\d)\s*(장|매)(?![가-힣])/g,"$1매").replace(/(\d)\s+(kg|g|ml|l|개|팩|박스|봉)/g,"$1$2")
  const hay=norm([x.info,x.name,x.option,x.shop].join(" "))
  return norm(value.trim()).split(/\s+/).every(term=>{
   if(!term)return true
-  if(/^\d+(?:\.\d+)?(?:kg|g|ml|l|개|팩|박스|봉)$/.test(term)){
+  if(/^\d+(?:\.\d+)?(?:kg|g|ml|l|개|팩|박스|봉|매)$/.test(term)){
    return new RegExp("(^|[^0-9.])"+term.replace(".","\\.")+"(?![a-z])").test(hay)
   }
   return hay.includes(term)
  })
 }
+type DealInput={quantity:string,delivery:string,extra:string,confirmed:boolean}
+const blankDeal:DealInput={quantity:"1",delivery:"",extra:"0",confirmed:false}
+function wonField(s:string,rate=false){
+ const v=s.trim()
+ if(!(rate?/^\d{1,3}(?:\.\d{1,2})?$/:/^(?:\d+|\d{1,3}(?:,\d{3})+)$/).test(v))return null
+ const n=Number(v.replaceAll(",",""))
+ return n<=(rate?100:999999999)?n:null
+}
+function dealCost(price:number,entry:DealInput){
+ const units=wonField(entry.quantity),delivery=wonField(entry.delivery),extra=wonField(entry.extra)
+ if(!Number.isSafeInteger(price)||price<=0||!units||units>9999||delivery===null||extra===null)return null
+ const cost=price*units+delivery+extra
+ return Number.isSafeInteger(cost)?cost:null
+}
+function dealNet(cost:number|null,sale:string,rate:string){
+ const gross=wonField(sale),pct=wonField(rate,true)
+ if(cost===null||!gross||pct===null)return null
+ const fee=Math.round(gross*Math.round(pct*100)/10000)
+ const net=gross-fee-cost
+ return {net,fee,margin:(net*100/gross).toFixed(1)}
+}
+function dealWinners(items:{cost:number|null,ok:boolean}[],sale:string,rate:string){
+ if(items.length<2||items.some(x=>!x.ok||x.cost===null))return []
+ const best=Math.min(...items.map(x=>x.cost!))
+ const result=dealNet(best,sale,rate)
+ return result&&result.net>0?items.flatMap((x,i)=>x.cost===best?[i]:[]):[]
+}
+function DeskProfit({selected,remove}:{selected:[string,DeskLine][],remove:(k:string)=>void}){
+ const [draft,put]=useState<Record<string,DealInput>>({})
+ const [sale,price]=useState(""),[cp,cpRate]=useState(""),[ts,tsRate]=useState("")
+ const money=(label:string,v:string,update:(s:string)=>void,rate=false,placeholder="입력")=><label>{label}<input type="text" inputMode={rate?"decimal":"numeric"} value={v} placeholder={placeholder} onChange={e=>update(e.target.value)} aria-invalid={v!==""&&wonField(v,rate)===null}/></label>
+ const items=selected.map(([id,x])=>{
+  const entry=draft[id]||blankDeal
+  const stopped=/품절|판매\s*중지|판매\s*종료|판매\s*중단|sold.?out|inactive|out.of.stock/i.test(x.status.replace(/품절 표시 없음/g,""))
+  return {id,x,entry,cost:dealCost(x.price,entry),ok:entry.confirmed&&!stopped,stopped}
+ })
+ const channels=[["쿠팡",cp],["토스",ts]] as const
+ return <div className="deskProfit">
+  <p>같은 상품을 고객에게 한 번 배송하는 기준으로 맞춰 주세요. 100매와 100장은 함께 검색됩니다. 묶음 수와 등급은 따로 확인하세요.</p>
+  <div className="dealFields">{money("할인 후 판매가 (원)",sale,price)}{money("쿠팡 총수수료 (%)",cp,cpRate,true)}{money("토스 총수수료 (%)",ts,tsRate,true)}</div>
+  <p>두 채널에 같은 판매가를 적용합니다. 판매·결제 등 합산 요율을 입력하세요. 예상 이익은 판매가에서 수수료와 총원가를 뺀 금액입니다. 별도 비용은 기타비에 반영하세요.</p>
+  <div className="dealGrid">
+   {items.map(({id,x,entry,cost,stopped},i)=>{
+    const set=(patch:Partial<DealInput>)=>put(prev=>({...prev,[id]:{...entry,confirmed:false,...patch}}))
+    return <article key={id}>
+     <header><strong>{i+1}. {x.shop==="API"?x.info||"API":x.shop}</strong><button type="button" onClick={()=>remove(id)}>제외</button></header>
+     <b>{x.name}</b><div>{x.option||"옵션 정보 없음"}</div>
+     <p>{x.shop==="API"?"상품 단가":"옵션 공급가"} {watchMoney(x.price)} · {x.status||"상태 확인"}</p>
+     <div className="dealFields">{money("매입 수량",entry.quantity,v=>set({quantity:v}))}{money("배송비 (원)",entry.delivery,v=>set({delivery:v}),false,"무료면 0")}{money("기타비 (원)",entry.extra,v=>set({extra:v}))}</div>
+     <strong>총원가 {cost===null?"입력 확인":watchMoney(cost)}</strong>
+     {channels.map(([name,rate])=>{
+      const p=dealNet(cost,sale,rate)
+      return <div key={name} className="dealValue" data-loss={p&&p.net<0?"yes":"no"}><b>{name}</b> {p?<>{watchMoney(p.net)} · {p.margin}% <small>수수료 {watchMoney(p.fee)}</small></>:"계산 대기"}</div>
+     })}
+     <label className="dealCheck"><input type="checkbox" checked={entry.confirmed} disabled={stopped||cost===null} onChange={e=>set({confirmed:e.target.checked})}/>{stopped?"판매 상태 확인 필요":"동일 판매 규격·등급, 재고와 비용 확인"}</label>
+    </article>
+   })}
+  </div>
+  <div className="dealSummary" role="status">
+   {items.length<2?"상품을 하나 더 선택하면 비교할 수 있습니다.":items.some(x=>!x.ok||x.cost===null)?"모든 상품의 비용과 동일 규격 여부를 확인한 뒤 추천합니다.":channels.map(([name,rate])=>{
+    const winners=dealWinners(items,sale,rate)
+    return <div key={name}><strong>{name}</strong> · {!wonField(sale)||wonField(rate,true)===null?"판매가와 요율을 확인하세요.":!winners.length?"이익이 남는 선택지 없음":(winners.length>1?"공동 추천 ":"추천 ")+winners.map(i=>(i+1)+"번 "+(items[i].x.info.split(" · ")[0]||items[i].x.shop)).join(", ")+" · 예상 이익 "+watchMoney(dealNet(items[winners[0]].cost,sale,rate)!.net)}</div>
+   })}
+  </div>
+ </div>
+}
+
 function DeskOffers({lines,filter}:{lines:DeskLine[],filter:string}){
  const [picked,pick]=useState<string[]>([]),[find,refine]=useState(""),[low,sort]=useState(false),[limit,more]=useState(24)
  const offers=useMemo(()=>{
@@ -1378,7 +1445,7 @@ function DeskOffers({lines,filter}:{lines:DeskLine[],filter:string}){
   for(const x of lines)seen.set(JSON.stringify([x.shop,x.info,x.name,x.option,x.status,x.price]),x)
   return [...seen]
  },[lines])
- const selected=offers.filter(([key])=>picked.includes(key))
+ const selected=picked.flatMap(key=>offers.filter(([k])=>k===key))
  const list=offers.filter(([,x])=>(filter==="전체"||x.shop===filter)&&deskIncludes(x,find))
  if(low)list.sort(([,a],[,b])=>(a.price>0?a.price:Infinity)-(b.price>0?b.price:Infinity))
  function item([key,x]:[string,DeskLine],pin=false){
@@ -1391,15 +1458,19 @@ function DeskOffers({lines,filter}:{lines:DeskLine[],filter:string}){
  }
  return <div className="deskOffers">
   <p>최대 4행을 선택하세요. API 상품은 옵션 추가금이 다를 수 있습니다. 수량·배송비·재고를 확인하세요.</p>
-  {selected.length>0&&<section className="deskPicked"><strong>선택 비교 {selected.length} / 4</strong>{selected.map(r=>item(r,true))}<button type="button" onClick={()=>pick([])}>선택 해제</button></section>}
-  <div className="deskTools"><input aria-label="옵션과 업체로 결과 좁히기" placeholder="결과에서 검색 · 예) 300g" value={find} onChange={e=>{refine(e.target.value);more(24)}}/>
+  {selected.length>0&&<section className="deskPicked"><strong>선택 비교 {selected.length} / 4</strong><DeskProfit selected={selected} remove={key=>pick(prev=>prev.filter(k=>k!==key))}/><button type="button" onClick={()=>pick([])}>선택 해제</button></section>}
+  <div className="deskTools"><input aria-label="옵션과 업체로 결과 좁히기" placeholder="예) 100매 또는 300g" value={find} onChange={e=>{refine(e.target.value);more(24)}}/>
   <button type="button" aria-pressed={low} onClick={()=>sort(!low)}>{low?"기본 순서로":"낮은 표시가순"}</button><strong>{list.length}행</strong></div>
   {list.slice(0,limit).map(r=>item(r))}
   {!list.length&&<p>조건에 맞는 결과가 없습니다. 업체 또는 옵션 필터를 확인하세요.</p>}
   {list.length>limit&&<button type="button" onClick={()=>more(n=>n+24)}>24행 더 보기</button>}
  </div>
 }
-function ShopPrices({desk,query,w,apiRows,apiBusy,apiMessage,only,setOnly,search,change,reset,stopApi}:{desk?:DeskProps;query:string;w:SupplierWatch;apiRows:AdminPlusGlobalCatalogRow[];apiBusy:boolean;apiMessage:string;only:boolean;setOnly:(v:boolean)=>void;search:(key?:string)=>void;change:(v:string)=>void;reset:()=>void;stopApi:()=>void}){
+type DeskRecall={key:string,only:boolean,at:number,lines:DeskLine[],stamp:string,labels:string[]}
+let deskRecents:DeskRecall[]=[]
+function recallValid(x:DeskRecall){return Date.now()-x.at>=0&&Date.now()-x.at<600000}
+function priceClock(ms:number){return new Date(ms).toLocaleTimeString("ko-KR",{timeZone:"Asia/Seoul"})}
+function ShopPrices({desk,query,w,apiRows,apiBusy,apiMessage,only,setOnly,search,change,reset,stopApi}:{desk?:DeskProps;query:string;w:SupplierWatch;apiRows:AdminPlusGlobalCatalogRow[];apiBusy:boolean;apiMessage:string;only:boolean;setOnly:(v:boolean)=>void;search:(key?:string,fresh?:boolean)=>void;change:(v:string)=>void;reset:()=>void;stopApi:()=>void}){
  const [ready,setReady]=useState(false),[busy,setBusy]=useState(false),[limit,setLimit]=useState(30);
  const [notes,note]=useState<Partial<Record<WatchShop,string>>>({});
  const [data,setData]=useState<Partial<Record<WatchShop,ShopPrice>>>({});
@@ -1458,12 +1529,38 @@ function ShopPrices({desk,query,w,apiRows,apiBusy,apiMessage,only,setOnly,search
  const rows=combined.filter(x=>filter==="전체"||x.shop===filter);
  const clear=()=>{submit("");choose("전체");note({});setLimit(30);setData({});reset()};
  const [cycle,bump]=useState(0)
+ const [fresh,refresh]=useState(false)
+ const [stored,showStored]=useState<DeskRecall|null>(null)
+ const [recent,setRecent]=useState(()=>deskRecents.filter(recallValid))
+ const remembered=useRef(0)
+ useEffect(()=>{
+  if(!cycle||remembered.current===cycle||waiting||!submitted||submitted!==q||!ready||!combined.length||!apiMessage.includes("전체 조회완료")||!apiMessage.includes('"'+submitted+'"'))return
+  if(shops.some(k=>!(notes[k]==="검색 결과 없음"||notes[k]?.includes("개 옵션")&&!notes[k]?.includes("일부 조회"))))return
+  remembered.current=cycle
+  const row={key:q,only,lines:combined,at:Date.now(),stamp:apiMessage,labels:shops.map(k=>shopLabel(k)+" "+notes[k])}
+  deskRecents=[row,...deskRecents.filter(v=>recallValid(v)&&(v.key!==q||v.only!==only))].slice(0,3)
+  setRecent(deskRecents)
+ },[cycle,waiting,submitted,q,apiMessage,notes,only,ready,apiRows,data])
+ useEffect(()=>{
+  const t=window.setInterval(()=>{deskRecents=deskRecents.filter(recallValid);setRecent(deskRecents)},30000)
+  return ()=>window.clearInterval(t)
+ },[])
  return <>
   {desk&&<DeskAssistant {...desk} ready={ready} request={request} waiting={waiting} run={key=>{
     if(waiting||pending.current)return
-    choose("전체");submit(key);bump(n=>n+1);change(key);begin(key);search(key)
+    showStored(null);choose("전체");submit(key);bump(n=>n+1);change(key);begin(key);search(key,fresh)
   }}/>}
-  {(!desk||!!submitted)&&<section className="shopPrices jointSearch">
+  <div className="deskRecent">
+   <label className="deskMode"><input type="checkbox" checked={fresh} disabled={waiting} onChange={e=>refresh(e.target.checked)}/>새 검색 시 API 캐시 건너뛰기</label>
+   {recent.length>0&&<><strong>최근 결과 다시 보기 · 10분</strong>{recent.filter(recallValid).map(v=><button type="button" disabled={waiting} key={v.at} onClick={()=>{if(recallValid(v))showStored(v);else setRecent(deskRecents.filter(recallValid))}}>{v.key} · {priceClock(v.at)} · {v.only?"무제한":"전체"}</button>)}</>}
+  </div>
+  {stored&&<section className="shopPrices jointSearch">
+    <div className="deskTools"><strong>‘{stored.key}’ 저장 결과 · {priceClock(stored.at)} KST</strong><button type="button" onClick={()=>showStored(null)}>다시 보기 닫기</button></div>
+    <p>실시간 가격과 다를 수 있습니다. 최신 가격은 캐시 건너뛰기를 선택하고 다시 검색하세요.</p>
+    <p>{stored.stamp}</p><p>{stored.labels.join(" / ")}</p>
+    <DeskOffers key={stored.at} lines={stored.lines} filter="전체"/>
+  </section>}
+  <div hidden={!!stored}>{(!desk||!!submitted)&&<section className="shopPrices jointSearch">
   {desk&&<div className="deskTools"><strong>‘{submitted}’ 검색 결과</strong><button type="button" disabled={waiting} onClick={clear}>결과 닫기</button></div>}
   <p className="vendorScope">API 검색 제외 · 그로브, 산들리에</p>
   {!desk&&<form onSubmit={e=>e.preventDefault()}>
@@ -1472,7 +1569,7 @@ function ShopPrices({desk,query,w,apiRows,apiBusy,apiMessage,only,setOnly,search
     e.preventDefault();if(waiting||!q)return;
     submit(q);choose("전체");setLimit(30);bump(n=>n+1);
     begin();
-    search();
+    search(q,fresh);
    }}>{waiting?"조회 중…":ready?"통합 검색":"API 검색"}</button>
    <button type="button" disabled={waiting} onClick={clear}>초기화</button>
   </form>}
@@ -1497,7 +1594,7 @@ function ShopPrices({desk,query,w,apiRows,apiBusy,apiMessage,only,setOnly,search
 
   {!waiting&&submitted&&!rows.length&&<p>현재 표시할 결과가 없습니다. 업체별 조회 상태를 확인하세요.</p>}
   {!!combined.length&&<DeskOffers key={cycle} lines={combined} filter={filter}/>}
- </section>}</>
+ </section>}</div></>
 }
 
 function OrderflowCard(){
@@ -13481,7 +13578,7 @@ function App() {
     return { links: serverLinks, alerts: serverAlerts, resetCount: 0, deleteFailures: 0 };
   }
 
-  async function searchAllAdminPlusProducts(queryOverride?: string) {
+  async function searchAllAdminPlusProducts(queryOverride?: string,forceFresh=false) {
     if (adminplusGlobalSearchBusy) return;
 
     const query =
@@ -13511,10 +13608,11 @@ function App() {
     const searchCacheKey = `${query.toLowerCase()}|${adminplusGlobalSearchActiveUnlimitedOnly ? "active-unlimited" : "all"}`;
     const cachedSearch = adminplusGlobalSearchCacheRef.current.get(searchCacheKey);
     const searchCacheTtlMs = 60 * 60 * 1000;
-    if (cachedSearch?.complete && Date.now() - cachedSearch.at < searchCacheTtlMs) {
+    if(forceFresh)adminplusGlobalSearchCacheRef.current.delete(searchCacheKey);
+    if (!forceFresh && cachedSearch?.complete && Date.now() - cachedSearch.at < searchCacheTtlMs) {
       setAdminplusGlobalSearchRows(cachedSearch.rows);
       setAdminplusGlobalSearchComplete(cachedSearch.complete);
-      setAdminplusGlobalSearchMessage(`${cachedSearch.message} · 브라우저 1시간 ${cachedSearch.complete ? "캐시" : "부분검색 캐시"} 재사용`);
+      setAdminplusGlobalSearchMessage(cachedSearch.message+" · "+priceClock(cachedSearch.at)+" KST 조회 결과 재사용");
       return;
     }
 
@@ -13877,7 +13975,7 @@ function App() {
 
       if (searchComplete) {
         const completedMessage = `"${query}" 포함 AdminPlus 상품 ${finalRows.length}건 · 연결업체 ${totalAccounts}개 전체 조회완료 · 느린업체 재시도복구 ${recoveredAccounts}개`;
-        setAdminplusGlobalSearchMessage(completedMessage);
+        setAdminplusGlobalSearchMessage(completedMessage+" · "+priceClock(Date.now())+" KST");
       } else {
         const partialMessage = `"${query}" 부분검색 결과 ${finalRows.length}건 · 연결업체 ${totalAccounts}개 중 정상완료 ${completedAccounts}개 · 느린업체 재시도복구 ${recoveredAccounts}개 · 부분조회 ${partialAccounts}개${vendorSuffix(partialVendorNames)} · 완전실패 ${failedAccounts}개${vendorSuffix(failedVendorNames)}`;
         setAdminplusGlobalSearchMessage(partialMessage);
@@ -17364,7 +17462,7 @@ ${summaryRows.join("\n")}
         </section>
       )}
 
-      {activeMenu==="업무비서" && <ShopPrices stopApi={()=>catalogStop.current?.abort()} w={supplierWatch} query={adminplusGlobalSearchQuery} apiRows={adminplusGlobalSearchRows} apiBusy={adminplusGlobalSearchBusy} apiMessage={adminplusGlobalSearchMessage} only={adminplusGlobalSearchActiveUnlimitedOnly} setOnly={setAdminplusGlobalSearchActiveUnlimitedOnly} change={setAdminplusGlobalSearchQuery} search={key=>void searchAllAdminPlusProducts(key)} reset={()=>{setAdminplusGlobalSearchQuery("");setAdminplusGlobalSearchRows([]);setAdminplusGlobalSearchMessage("")}} desk={{load:loadParcelMarket,alerts:openAdminPlusPriceAlerts.length,unread:supplierWatch.book.events.filter(x=>!x.seen).length,
+      {activeMenu==="업무비서" && <ShopPrices stopApi={()=>catalogStop.current?.abort()} w={supplierWatch} query={adminplusGlobalSearchQuery} apiRows={adminplusGlobalSearchRows} apiBusy={adminplusGlobalSearchBusy} apiMessage={adminplusGlobalSearchMessage} only={adminplusGlobalSearchActiveUnlimitedOnly} setOnly={setAdminplusGlobalSearchActiveUnlimitedOnly} change={setAdminplusGlobalSearchQuery} search={(key,force)=>void searchAllAdminPlusProducts(key,force)} reset={()=>{setAdminplusGlobalSearchQuery("");setAdminplusGlobalSearchRows([]);setAdminplusGlobalSearchMessage("")}} desk={{load:loadParcelMarket,alerts:openAdminPlusPriceAlerts.length,unread:supplierWatch.book.events.filter(x=>!x.seen).length,
        open:key=>{if(key==="login")setActiveMenu("도매처");else openMappingWorkspace("adminplus");window.scrollTo(0,0)}
        }}/> }
       {(activeMenu==="업무비서"||activeMenu==="도매처") && <ParcelReview load={loadParcelMarket} orders={orders} invoices={invoiceRecords} history={purchaseHistory}/>}
@@ -18091,7 +18189,7 @@ ${summaryRows.join("\n")}
             </div> : null;
           })() : null}
           {!adminplusReplacementTargetLinkId&&!adminplusEnrollmentTargetMappingId?
-          <ShopPrices stopApi={()=>catalogStop.current?.abort()} w={supplierWatch} query={adminplusGlobalSearchQuery} apiRows={adminplusGlobalSearchRows} apiBusy={adminplusGlobalSearchBusy} apiMessage={adminplusGlobalSearchMessage} only={adminplusGlobalSearchActiveUnlimitedOnly} setOnly={setAdminplusGlobalSearchActiveUnlimitedOnly} change={setAdminplusGlobalSearchQuery} search={()=>void searchAllAdminPlusProducts()} reset={()=>{setAdminplusGlobalSearchQuery("");setAdminplusGlobalSearchRows([]);setAdminplusGlobalSearchMessage("")}}/>:
+          <ShopPrices stopApi={()=>catalogStop.current?.abort()} w={supplierWatch} query={adminplusGlobalSearchQuery} apiRows={adminplusGlobalSearchRows} apiBusy={adminplusGlobalSearchBusy} apiMessage={adminplusGlobalSearchMessage} only={adminplusGlobalSearchActiveUnlimitedOnly} setOnly={setAdminplusGlobalSearchActiveUnlimitedOnly} change={setAdminplusGlobalSearchQuery} search={(key,force)=>void searchAllAdminPlusProducts(key,force)} reset={()=>{setAdminplusGlobalSearchQuery("");setAdminplusGlobalSearchRows([]);setAdminplusGlobalSearchMessage("")}}/>:
           <>
           <div className="filter-box api-filter-box adminplus-global-catalog-search">
             <label>
