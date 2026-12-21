@@ -1125,10 +1125,139 @@ const DEFAULT_ORDER_API_FILTER: OrderApiFilter = {
   tossStatus: "PAID",
   limit: 50,
 };
+type WatchShop="cz"|"flow";
+type WatchItem={shop:WatchShop;product:string;name:string;option:string;first:number;prev:number;price:number;status:string;at:string;missing:boolean};
+type WatchEvent=WatchItem&{reason:string;seen:boolean};
+type WatchBook={items:Record<string,WatchItem>;events:WatchEvent[]};
+const watchKey="sosinche.price.history.v1";
+function emptyBook():WatchBook{return {items:{},events:[]}}
+function updateBook(book:WatchBook,shop:WatchShop,r:any,at:string){
+ if(!r||r.state!=="ok"||r.partial!==false||!Array.isArray(r.rows)||!r.rows.length||r.rows.length>5000||r.total!==r.rows.length)throw Error("일부 조회 또는 수량 불일치");
+ const items={...book.items},events:WatchEvent[]=[],keys=new Set<string>(),products=new Set<string>();
+ const priorProducts=new Set(Object.values(items).filter(x=>x.shop===shop).map(x=>x.product));
+ for(const row of r.rows){
+  if(!row||typeof row.name!=="string"||!row.name.trim()||row.name.length>250||typeof row.option!=="string"||!row.option.trim()||row.option.length>400||typeof row.status!=="string"||row.status.length>40||!Number.isSafeInteger(row.price)||row.price<0)throw Error("옵션 형식 확인 필요");
+  const name=row.name.trim(),option=row.option.trim(),price=row.price;
+  if(shop==="cz"&&(typeof row.code!=="string"||!/^[\w-]{1,128}$/.test(row.code)))throw Error("최고집 확장 2.2.0 필요");
+  const product=shop==="cz"?row.code:name;
+  const key=JSON.stringify([shop,product,option]);
+  if(keys.has(key))throw Error("중복 옵션 확인 필요");
+  keys.add(key);products.add(product);
+  const p=items[key],status=row.status.trim();
+  const next:WatchItem={shop,product,name,option,price,status,at,missing:false,first:p?.first??price,prev:p&&p.price===price?p.prev:p?.price??price};
+  const reasons:string[]=[];
+  if(p){
+   if(p.missing)reasons.push("목록 재확인");
+   if(name!==p.name)reasons.push("상품명 변경 · 이전 "+p.name);
+   if(price!==p.price)reasons.push(price>p.price?"가격 상승":"가격 하락");
+   if(status==="품절"&&p.status!=="품절")reasons.push("품절");
+   if(p.status==="품절"&&status==="판매중")reasons.push("판매 재개");
+   if(p.status==="품절"&&status==="품절 표시 없음")reasons.push("품절 표시 해제");
+  }else if(priorProducts.has(product))reasons.push("새 옵션");
+  else if(shop==="flow"&&priorProducts.size)reasons.push("새 상품명");
+  if(reasons.length)events.push({...next,prev:p?.price??price,reason:reasons.join(" · "),seen:false});
+  items[key]=next;
+ }
+ if(products.size!==r.products)throw Error("상품 수 확인 필요");
+ for(const [key,p] of Object.entries(items)){
+  if(p.shop!==shop||p.missing||keys.has(key)||(!products.has(p.product)&&shop==="cz"))continue;
+  items[key]={...p,missing:true};
+  events.push({...p,at,prev:p.price,missing:true,reason:products.has(p.product)?"옵션 미확인":"상품명 미확인",seen:false});
+ }
+ return {items,events:[...events,...book.events].slice(0,500)};
+}
+function watchRead():WatchBook{
+ const raw=localStorage.getItem(watchKey);
+ if(raw===null)return emptyBook();
+ const b=JSON.parse(raw);
+ if(!b?.items||!Array.isArray(b.events)||![...Object.values(b.items),...b.events].every((v:any)=>v&&["cz","flow"].includes(v.shop)&&["name","option","at","status","product"].every(k=>typeof v[k]==="string")&&[v.price,v.prev,v.first].every(Number.isSafeInteger))||b.events.some((v:any)=>typeof v.reason!=="string"))throw Error("저장 기록 확인 필요");
+ return b;
+}
+const shopLabel=(s:WatchShop)=>s==="cz"?"최고집":"초록청년";
+function useSupplierWatch(){
+ const [book,setBook]=useState(emptyBook),[notice,setNotice]=useState(""),[ready,setReady]=useState(false);
+ const [jobs,setJobs]=useState<Partial<Record<WatchShop,string>>>({});
+ async function save(shop?:WatchShop,r?:any,ack?:WatchEvent[]){
+  try{
+   await navigator.locks.request(watchKey,()=>{
+    const b=watchRead(),at=new Date().toLocaleString("ko-KR",{timeZone:"Asia/Seoul"});
+    const ids=new Set(ack?.map(x=>JSON.stringify(x)));
+    const next=shop?updateBook(b,shop,r,at):{...b,events:b.events.map(x=>ids.has(JSON.stringify(x))?{...x,seen:true}:x)};
+    localStorage.setItem(watchKey,JSON.stringify(next));setBook(next);
+    setNotice(shop?shopLabel(shop)+" · 옵션 "+r.rows.length+"개 저장 · "+at+" KST":"표시한 변동을 확인했습니다.");
+   });
+  }catch(e){setNotice("기록 유지 · "+(e instanceof Error&&/^[가-힣]/.test(e.message)?e.message:"브라우저 저장 공간과 권한을 확인하세요."))}
+ }
+ useEffect(()=>{
+  const load=()=>{try{setBook(watchRead())}catch{setNotice("저장 기록을 열 수 없습니다.")}};
+  const check=()=>setReady(document.documentElement.dataset.sosincheWatch==="220");
+  const tick=(ev:Event)=>{
+   let d;try{d=JSON.parse((ev as CustomEvent).detail)}catch{return}
+   if(!d||!(d.shop==="cz"||d.shop==="flow")||typeof d.keyword!=="string")return;
+   const shop:WatchShop=d.shop;
+   const active=d.state==="reading"||d.state==="done";
+   setJobs(j=>({...j,[shop]:active?(d.keyword||"전체")+(d.state==="reading"?" · 조회 중":" · 매시간"):""}));
+   if(d.state==="done"){
+    save(shop,d.result);
+    if(d.result?.state==="ok"&&Array.isArray(d.result.rows)&&d.result.rows.length<=5000&&d.result.rows.every((x:any)=>x&&typeof x.name==="string"&&typeof x.option==="string"&&typeof x.status==="string"&&Number.isSafeInteger(x.price))){
+     priceMemory[shop]={rows:d.result.rows,partial:false,products:Number(d.result.products),total:Number(d.result.total),query:d.keyword,at:new Date().toLocaleString("ko-KR",{timeZone:"Asia/Seoul"})};
+     document.dispatchEvent(new Event("watchDisplay"));
+    }
+   }else if(!active){
+    const labels=new Map([["login","로그인 필요"],["missing","벤더 목록을 열어주세요"],["partial","일부 조회 · 검색어를 좁혀주세요"],["duplicate","다른 탭에서 감시 중"],["busy","다른 조회 진행 중"],["stopped","사용자 요청"],["account","계정 확인 필요"],["multiple","벤더 목록을 하나만 남겨주세요"],["empty","검색 결과 없음"]]);
+    setNotice(shopLabel(shop)+" · 이 탭 자동 조회 중지 · "+(labels.get(d.state)||"업체 화면과 확장 연결을 확인하세요."));
+   }
+  };
+  load();check();window.addEventListener("storage",load);document.addEventListener("watchReady",check);document.addEventListener("supplyTick",tick);
+  return ()=>{window.removeEventListener("storage",load);document.removeEventListener("watchReady",check);document.removeEventListener("supplyTick",tick)};
+ },[]);
+ return {book,notice,jobs,ready,save};
+}
+type SupplierWatch=ReturnType<typeof useSupplierWatch>;
+function WatchControls({w,query,busy}:{w:SupplierWatch;query?:string;busy?:boolean}){
+ return <div className="watchTools">
+ {query!==undefined&&<p>시작하면 지금 한 번, 이후 1시간마다 조회합니다. 최고집은 시작할 때 입력한 검색어를 사용합니다. 탭을 닫거나 새로고침하면 중지됩니다.</p>}
+ {(["cz","flow"] as const).map(s=>w.jobs[s]?<button key={s} type="button" data-watch-shop={s} data-stop="yes">{shopLabel(s)} {w.jobs[s]} · 중지</button>:query!==undefined?<button key={s} type="button" disabled={!w.ready||busy||(!query&&s==="cz")||Object.values(w.jobs).some(x=>x?.endsWith("조회 중"))} data-watch-shop={s}>{shopLabel(s)} 자동 조회 시작</button>:null)}
+ <p role="status">{!w.ready?"통합 조회 2.2.0을 다시 로드하세요. ":null}{w.notice} · 로그인 업체 미확인 변동 {w.book.events.filter(x=>!x.seen).length}건 · 매칭·가격 감시에서 확인</p></div>
+}
+function watchMoney(n:number){return Number.isFinite(n)?n.toLocaleString("ko-KR")+"원":"—"}
+function watchDiff(a:number,b:number){
+ if(!Number.isFinite(a)||!Number.isFinite(b)||a===b)return "";
+ const sign=b>a?"+":"";
+ return sign+watchMoney(b-a)+(a>0?" ("+sign+((b-a)*100/a).toFixed(1)+"%)":"");
+}
+function SupplierMonitor({w,alerts}:{w:SupplierWatch;alerts:AdminPlusPriceAlert[]}){
+ const [tab,select]=useState("변동"),[q,setQ]=useState(""),[limit,more]=useState(10);
+ const all=Object.values(w.book.items).sort((a,b)=>Number(b.status==="품절")-Number(a.status==="품절"));
+ const matches=(s:string)=>s.toLowerCase().includes(q.trim().toLowerCase());
+ const api=alerts.filter(x=>matches([x.vendorName,x.productName,x.optionId,x.alertKind].join(" ")));
+ const rows:WatchItem[]=(tab==="변동"?w.book.events:all).filter(x=>matches([shopLabel(x.shop),x.name,x.option,x.status,(x as WatchEvent).reason].join(" ")));
+ const count=tab==="API 알림"?api.length:rows.length;
+ const unseen=w.book.events.filter(x=>!x.seen).length;
+ return <div className="watchDesk">
+ <h3>공급가·품절 감시</h3>
+ <p>로그인 업체는 이 브라우저에 최초 공급가와 최근 변동 500건을 보관합니다. 미확인은 품절로 집계하지 않습니다.</p>
+ <div className="watchTabs">{["변동","옵션","API 알림"].map((t,i)=><button type="button" key={t} aria-pressed={tab===t} onClick={()=>{select(t);more(10)}}>{t} {[unseen,all.length,alerts.length][i]}{i===0?"건 미확인":""}</button>)}</div>
+ <input aria-label="감시 목록 검색" placeholder="업체명, 상품명, 옵션 또는 상태" value={q} onChange={e=>{setQ(e.target.value);more(10)}}/>
+ {tab==="API 알림"?<><p>API 알림 처리는 아래 기존 관리 화면을 이용하세요.</p>{api.slice(0,limit).map(x=><article key={x.id}><strong>{x.vendorName} · {x.alertKind||"가격변동"}</strong><div>{x.productName} · {x.channel} {x.optionId}</div>{(!x.alertKind||x.alertKind==="가격변동")&&<b>{watchMoney(x.oldPrice)} → {watchMoney(x.newPrice)} {watchDiff(x.oldPrice,x.newPrice)}</b>}</article>)}</>:<>
+ {tab==="옵션"&&<p>마지막 조회 기준 품절 {all.filter(x=>!x.missing&&x.status==="품절").length}개 · 이전가는 마지막 가격 변경 직전 값입니다.</p>}
+ {rows.slice(0,limit).map((x,i)=>{
+  const event=tab==="변동"?x as WatchEvent:null;
+  return <article key={i}><strong>{shopLabel(x.shop)} · {event?.reason||(x.missing?"목록 미확인":x.status||"상태 미확인")}</strong>
+  <div>{x.name} · {x.option}</div>
+  <span>최초 {watchMoney(x.first)} · 이전 {watchMoney(x.prev)} → {x.missing?"마지막 확인 ":""}{watchMoney(x.price)}</span>
+  <b className={x.price>x.prev?"rise":"fall"}> {watchDiff(x.prev,x.price)}</b>
+  <small>{x.at} KST {event&&!event.missing?" · "+x.status:""}</small>
+  {event&&(event.seen?"확인 완료":<button type="button" onClick={()=>w.save(undefined,undefined,[event])}>확인</button>)}</article>})}
+ </>}
+ {!count&&<p>{tab==="변동"&&!q?"기록된 변동이 없습니다. 상품 검색에서 첫 조회를 하면 기준가가 저장됩니다.":"표시할 항목이 없습니다."}</p>}
+ {count>limit&&<button type="button" onClick={()=>more(limit+20)}>더 보기 · {limit} / {count}</button>}
+ <WatchControls w={w}/></div>
+}
 type PriceItem={name:string;option:string;price:number;status:string};
 type ShopPrice={rows:PriceItem[];at:string;query:string;partial:boolean;products:number;total:number};
 const priceMemory:Partial<Record<"cz"|"flow",ShopPrice>>={};
-function ShopPrices({query}:{query:string}){
+function ShopPrices({query,w}:{query:string;w:SupplierWatch}){
  const [ready,setReady]=useState(false),[busy,setBusy]=useState(""),[msg,setMsg]=useState(""),[limit,setLimit]=useState(30);
  const [data,setData]=useState({...priceMemory});
  const request=useRef(Math.random().toString(36).slice(2));
@@ -1148,10 +1277,11 @@ function ShopPrices({query}:{query:string}){
     setMsg((shop==="cz"?"최고집":"초록청년")+" · "+(messages[r?.state]||"결과를 확인할 수 없습니다. 확장 연결과 로그인 상태를 확인하세요."));return
    }
    priceMemory[shop]={rows:r.rows,partial:!!r.partial,products:r.products,total:r.total,query:p.query,at:new Date().toLocaleString("ko-KR",{timeZone:"Asia/Seoul"})};
-   setData({...priceMemory});setLimit(30);setMsg("");
+   w.save(shop,r);setData({...priceMemory});setLimit(30);setMsg("");
   };
+  const refresh=()=>{setData({...priceMemory});setMsg("")};document.addEventListener("watchDisplay",refresh);
   init();document.addEventListener("pricesReady",init);document.addEventListener("pricesResult",receive);
-  return ()=>{if(pending.current)clearTimeout(pending.current.timer);pending.current=null;document.removeEventListener("pricesReady",init);document.removeEventListener("pricesResult",receive)};
+  return ()=>{document.removeEventListener("watchDisplay",refresh);if(pending.current)clearTimeout(pending.current.timer);pending.current=null;document.removeEventListener("pricesReady",init);document.removeEventListener("pricesResult",receive)};
  },[]);
  function begin(shop:"cz"|"flow"){
   if(pending.current)return;
@@ -1169,9 +1299,10 @@ function ShopPrices({query}:{query:string}){
    <a href="https://app.orderflow.kr/seller/hub/vendors" target="_blank" rel="noopener noreferrer">벤더 목록 ↗</a>
    <a href="https://partner.choigozip.co.kr/" target="_blank" rel="noopener noreferrer">최고집 로그인 ↗</a>
   </div>
-  <div role="status">{!ready?"통합 조회 확장 2.1.1을 다시 로드하고 앱을 새로고침하세요.":msg}</div>
+  <WatchControls w={w} query={q} busy={!!busy}/>
+  <div role="status">{!ready?"통합 조회 확장 2.2.0을 다시 로드하고 앱을 새로고침하세요.":msg}</div>
   {(["cz","flow"] as const).map(k=>{const d=data[k];return d?<p key={k}><b>{k==="cz"?"최고집 · "+d.query:"초록청년"} {d.partial?"· 일부 조회":""}</b> · {k==="cz"?"가격 확인 "+new Set(d.rows.map(x=>x.name)).size+" / 목록":"전체"} {d.products}개 · 옵션 {d.rows.length}{k==="flow"?" / "+d.total:""}개 · {d.at} KST</p>:null})}
-  {(data.cz||data.flow)&&<><div className="priceCount priceVerified">{rows.length?"불러온 목록에서 검색된 옵션 "+rows.length+"개":msg?"조회 완료된 업체의 목록에만 검색을 적용합니다.":"불러온 목록에 일치하는 옵션이 없습니다."} · 배송비 별도 확인 · 새로고침 시 조회 결과 초기화</div>
+  {(data.cz||data.flow)&&<><div className="priceCount priceVerified">{rows.length?"불러온 목록에서 검색된 옵션 "+rows.length+"개":msg?"조회 완료된 업체의 목록에만 검색을 적용합니다.":"불러온 목록에 일치하는 옵션이 없습니다."} · 배송비 별도 확인 · 새로고침 시 검색 목록만 초기화</div>
    {rows.slice(0,limit).map((x,i)=><div key={i} className="supplierOption"><div><small>{x.shop==="cz"?"최고집":"초록청년"}</small><b>{x.name}</b><span>{x.option}</span></div><div><b>{x.price.toLocaleString("ko-KR")}원</b><span className={x.status.includes("품절")&&x.status!=="품절 표시 없음"?"sold":""}>{x.status||"상태 미확인"}</span></div></div>)}
    {rows.length>limit&&<button type="button" onClick={()=>setLimit(limit+30)}>옵션 더 보기</button>}</>}
  </section>
@@ -1263,7 +1394,7 @@ const taskMenu: {page:MenuKey; view?:MappingWorkspaceView; name:string; icon:str
  {page:"간편운영",name:"오늘 운영",icon:"M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z"},
  {page:"매핑관리",view:"catalogSearch",name:"상품 검색",group:"상품 연결",icon:"M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0 M16 16l6 6"},
  {page:"매핑관리",view:"mapping",name:"엑셀 매핑",icon:"M3 3h18v18H3z M3 9h18 M3 15h18 M10 9v12"},
- {page:"매핑관리",view:"adminplus",name:"API 매칭·가격 감시",icon:"M9 14l6-6 M8 9l-4 4a5 5 0 0 0 7 7l4-4 M16 15l4-4a5 5 0 0 0-7-7l-4 4"},
+ {page:"매핑관리",view:"adminplus",name:"매칭·가격 감시",icon:"M9 14l6-6 M8 9l-4 4a5 5 0 0 0 7 7l4-4 M16 15l4-4a5 5 0 0 0-7-7l-4 4"},
  {page:"매핑관리",view:"forms",name:"업체별 양식",group:"발주",icon:"M3 3h18v18H3z M3 9h18 M10 9v12"},
  {page:"매핑관리",view:"purchase",name:"발주 파일",icon:"M5 2h10l4 4v16H5z M9 12h6 M9 16h6"},
  {page:"쿠폰관리",name:"쿠폰 관리",group:"운영 관리",icon:"M2 5h20v5a2 2 0 0 0 0 4v5H2v-5a2 2 0 0 0 0-4z M15 8v2 M15 14v2"},
@@ -6882,6 +7013,7 @@ function rollingCouponStatusBucket(template: RollingCouponTemplate) {
 }
 
 function App() {
+  const supplierWatch=useSupplierWatch();
   const [activeMenu, setActiveMenu] = useState<MenuKey>("간편운영");
   const [showOrderDetails, setShowOrderDetails] = useState(false);
   const [bigText,setBigText]=useState(()=>{try{return localStorage.getItem("so.ux.large")==="1"}catch{return false}});
@@ -17229,7 +17361,7 @@ ${summaryRows.join("\n")}
 
       {activeMenu === "매핑관리" && mappingWorkspaceView === "adminplus" && (
         <section className="panel">
-          <PanelHead title="어드민플러스 API 상품매칭" desc="쿠팡·토스의 기존 옵션ID 매핑을 어드민플러스 실제 상품·옵션과 연결하고 공급가 변동을 감시합니다." />
+          <SupplierMonitor w={supplierWatch} alerts={openAdminPlusPriceAlerts}/><PanelHead title="어드민플러스 API 상품매칭" desc="쿠팡·토스의 기존 옵션ID 매핑을 어드민플러스 실제 상품·옵션과 연결하고 공급가 변동을 감시합니다." />
           <section className="info-box">
             <strong>업체 발주방식 구분</strong>
             <p className="muted">AdminPlus 계정이 연결되고 자동발주가 켜진 업체는 API 발주, 나머지는 기존 수동/엑셀 발주를 유지합니다. API 업체 주문은 수동 발주파일에서 자동 제외해 중복발주를 막습니다.</p>
@@ -17577,7 +17709,7 @@ ${summaryRows.join("\n")}
               검색초기화
             </button>
           </div>
-          <p className="credential-message">{adminplusGlobalSearchMessage}</p>{!adminplusReplacementTargetLinkId&&!adminplusEnrollmentTargetMappingId&&<ShopPrices query={adminplusGlobalSearchQuery}/>}
+          <p className="credential-message">{adminplusGlobalSearchMessage}</p>{!adminplusReplacementTargetLinkId&&!adminplusEnrollmentTargetMappingId&&<ShopPrices w={supplierWatch} query={adminplusGlobalSearchQuery}/>}
           {adminplusGlobalSearchRows.length > 0 ? (
             <div className="table-wrap">
               <table>

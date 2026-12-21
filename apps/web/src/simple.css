@@ -167,3 +167,15 @@ body:has(main.sole){background:#f3f6f9!important;margin:0}
 #root .shopPrices [role=status]{color:#8c431a}
 
 #root .priceVerified{font-weight:600}
+
+#root .watchDesk{padding:18px;border:1px solid #cedde4;border-radius:16px;background:white;color:#172f41;margin-bottom:20px;overflow-wrap:anywhere}
+#root .watchDesk h3{font-size:1.25em;margin:0}
+#root .watchDesk p,#root .watchTools p,#root .watchDesk small{display:block;color:#465e71;font-size:.94em;line-height:1.6;margin:8px 0}
+#root .watchDesk button,#root .watchTools button{background:#e9f2f6;color:#153c54;min-height:42px;border-radius:10px;margin:4px 6px 4px 0;padding:9px 13px;border:0;white-space:normal;font-weight:650}
+#root .watchDesk button[aria-pressed=true],#root .watchTools button[data-stop=yes]{background:#086761;color:white}
+#root .watchTools button:disabled{opacity:.5}
+#root .watchDesk input{width:100%;margin:10px 0;box-sizing:border-box;padding:12px;border:1px solid #c9dbe2;border-radius:10px}
+#root .watchDesk article{border-top:1px solid #dce7eb;line-height:1.6;padding:12px 0}
+#root .watchDesk .rise{color:#b83c20}
+#root .watchDesk .fall,#root .watchDesk strong{color:#006e64}
+#root .watchTools{border-top:1px solid #dce7eb;margin-top:12px;padding-top:8px}
