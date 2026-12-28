@@ -1803,7 +1803,7 @@ type DeskRecall={key:string,only:boolean,at:number,lines:DeskLine[],stamp:string
 let deskRecents:DeskRecall[]=[]
 function recallValid(x:DeskRecall){return Date.now()-x.at>=0&&Date.now()-x.at<600000}
 function priceClock(ms:number){return new Date(ms).toLocaleTimeString("ko-KR",{timeZone:"Asia/Seoul"})}
-function ShopPrices({desk,query,w,apiRows,apiBusy,apiMessage,only,setOnly,search,change,reset,stopApi,refs=[],onMappings,openFiles}:{openFiles?:()=>void;desk?:DeskProps;refs?:MappingRef[];onMappings?:()=>void;query:string;w:SupplierWatch;apiRows:AdminPlusGlobalCatalogRow[];apiBusy:boolean;apiMessage:string;only:boolean;setOnly:(v:boolean)=>void;search:(key?:string,fresh?:boolean,retry?:boolean)=>void;change:(v:string)=>void;reset:()=>void;stopApi:()=>void}){
+function ShopPrices({lookup56,desk,query,w,apiRows,apiBusy,apiMessage,only,setOnly,search,change,reset,stopApi,refs=[],onMappings,openFiles}:{lookup56?:(term:string,only:boolean)=>Promise<ApiResult>;openFiles?:()=>void;desk?:DeskProps;refs?:MappingRef[];onMappings?:()=>void;query:string;w:SupplierWatch;apiRows:AdminPlusGlobalCatalogRow[];apiBusy:boolean;apiMessage:string;only:boolean;setOnly:(v:boolean)=>void;search:(key?:string,fresh?:boolean,retry?:boolean)=>void;change:(v:string)=>void;reset:()=>void;stopApi:()=>void}){
  const [ready,setReady]=useState(false),[busy,setBusy]=useState(false),[limit,setLimit]=useState(30);
  const [liveSearch,setLiveSearch]=useState(false);
  const [notes,note]=useState<Partial<Record<WatchShop,string>>>({});
@@ -1811,6 +1811,17 @@ function ShopPrices({desk,query,w,apiRows,apiBusy,apiMessage,only,setOnly,search
  const [request,renew]=useState(()=>Math.random().toString(36).slice(2));
  const pending=useRef<{query:string;keys:Set<WatchShop>;timer:number}|null>(null);
  const q=query.trim();
+ const [book56,setBook56]=useState<any>(null);
+ const [busy56,setBusy56]=useState(false);
+ async function find56(){
+   if(!lookup56||!q||busy56)return;
+   setBusy56(true);setBook56(null);
+   try{
+     const v=await lookup56(q,only);
+     if(!v.ok||v.mode!=="comparison56"||!Array.isArray(v.summary?.rows)||!Array.isArray(v.summary?.sources)||!v.summary.sources.length)throw Error();
+     setBook56({q,only,rows:v.summary.rows,sources:v.summary.sources});
+   }catch{setBook56({q,only,error:true})}finally{setBusy56(false)}
+ }
  const shops:WatchShop[]=["cz","mont","wall","flow"];
  useEffect(()=>setLimit(30),[q]);
  useEffect(()=>{
@@ -1849,7 +1860,7 @@ function ShopPrices({desk,query,w,apiRows,apiBusy,apiMessage,only,setOnly,search
  }
  const norm=(s:string)=>s.toLowerCase().replace(/\s+/g,"");
  const [submitted,submit]=useState(""),[filter,choose]=useState("전체");
- const waiting=!!busy||apiBusy||w.running;
+ const waiting=!!busy||apiBusy||w.running||busy56;
  const cz=submitted&&submitted===q&&data.cz?.query===q?data.cz:undefined;
  const api=submitted&&submitted===q?apiRows:[];
  const flow=(submitted&&submitted===q?data.flow?.rows||[]:[]).filter(x=>norm(x.name+" "+x.option).includes(norm(q)));
@@ -1861,7 +1872,7 @@ function ShopPrices({desk,query,w,apiRows,apiBusy,apiMessage,only,setOnly,search
  const groups=[online,highest,mont,wall,flow.map(x=>display("초록청년",x))];
  const combined=[...groups.flatMap(g=>g.slice(0,5)),...groups.flatMap(g=>g.slice(5))];
  const rows=combined.filter(x=>filter==="전체"||x.shop===filter);
- const clear=()=>{submit("");choose("전체");note({});setLimit(30);setData({});reset()};
+ const clear=()=>{setBook56(null);submit("");choose("전체");note({});setLimit(30);setData({});reset()};
  const [cycle,bump]=useState(0)
  const [fresh,refresh]=useState(false)
  const [stored,showStored]=useState<DeskRecall|null>(null)
@@ -1901,13 +1912,21 @@ function ShopPrices({desk,query,w,apiRows,apiBusy,apiMessage,only,setOnly,search
    <input autoFocus id="supplyQuery" aria-label="상품명 직접검색" placeholder="상품명 입력 후 Enter" readOnly={waiting} value={query} onChange={e=>{submit("");note({});choose("전체");change(e.target.value)}}/>
    <button type="submit" id={ready&&liveSearch?"priceCZ":undefined} data-request={request} data-more="yes" data-stream="yes" disabled={waiting||!q} onClick={e=>{
     e.preventDefault();if(waiting||!q)return;
-    submit(q);choose("전체");setLimit(30);bump(n=>n+1);
+    setBook56(null);submit(q);choose("전체");setLimit(30);bump(n=>n+1);
     if(liveSearch)begin(); else {setData({});note({});}
     search(q,fresh);
    }}>{waiting?"조회 중…":"통합 검색"}</button>
    <button type="button" disabled={waiting} onClick={clear}>초기화</button>
   </form>}
   {desk?<p>API 조건 · {only?"판매 중 · 재고 무제한":"전체"} (상품 검색 메뉴에서 변경)</p>:<label className="jointCheck"><input type="checkbox" checked={only} disabled={waiting} onChange={e=>{setOnly(e.target.checked);submit("");choose("전체")}}/> API 판매 중 · 재고 무제한만 보기</label>}
+  {!desk&&lookup56&&<>
+   <button type="button" disabled={waiting||!q||q.length>80} onClick={()=>{void find56()}}>{busy56?"저장본 검색 중":"서버 저장본 + 엑셀 검색"}</button>
+   {book56?.q===q&&book56.only===only&&(book56.error?<p role="alert">서버 저장본 검색을 사용할 수 없습니다. 자동으로 실시간 조회하지 않습니다.</p>:<section>
+    <h3>비교 전용 · API 가격은 서버 저장 시점 기준</h3>
+    <p>발주 전 옵션·가격·재고를 다시 확인하세요. 업체당 최대 200개 상품입니다.</p>
+    {book56.sources.map((s:any,i:number)=><div key={i}>{s.vendor} · {s.at?new Date(s.at).toLocaleString("ko-KR",{timeZone:"Asia/Seoul"})+" KST":"미수집"} · {s.reason}{s.stale?" · 최신 확인 필요":""}{s.limited?" · 일부만 표시":""}</div>)}
+    <React.Suspense fallback={<p>상품목록 읽는 중</p>}><UnifiedCatalogResults query={q} api={book56.rows} refs={refs} busy={false} onMappings={onMappings}/></React.Suspense></section>)}
+  </>}
   {!desk&&<WatchControls w={w} query={q} busy={waiting} openFiles={openFiles}/>}
   {!desk&&<label className="jointCheck"><input type="checkbox" checked={liveSearch} disabled={waiting||!ready} onChange={e=>setLiveSearch(e.target.checked)}/>통합 검색 때 로그인 업체도 다시 조회 (저장 안 함)</label>}
   {!ready&&<p>로그인 업체 실시간 조회는 Chrome 통합 조회 2.6.0이 필요합니다. 저장 엑셀 검색은 접속 없이 이용합니다.</p>}
@@ -1916,7 +1935,7 @@ function ShopPrices({desk,query,w,apiRows,apiBusy,apiMessage,only,setOnly,search
     <div className="deskTools"><button type="button" onClick={()=>search(q,false,true)}>미완료 API 업체만 재조회</button>
     <span>정상 결과는 최초 조회 후 10분까지 유지합니다. 이 버튼은 로그인 업체를 조회하지 않습니다.</span></div>}
   {apiBusy&&<button type="button" onClick={stopApi}>남은 API 조회 중지 · 받은 결과 유지</button>}
-  {!desk&&<React.Suspense fallback={<p>통합 상품목록 불러오는 중</p>}><UnifiedCatalogResults query={submitted===q?submitted:""} api={api} refs={refs} busy={apiBusy} onMappings={onMappings}/></React.Suspense>}
+  {!desk&&!(book56?.q===q&&book56.only===only&&!book56.error)&&<React.Suspense fallback={<p>통합 상품목록 불러오는 중</p>}><UnifiedCatalogResults query={submitted===q?submitted:""} api={api} refs={refs} busy={apiBusy} onMappings={onMappings}/></React.Suspense>}
   {submitted&&ready&&(desk||liveSearch)&&<div className="liveSources" role="status">{shops.map(s=><div key={s}><strong>{shopLabel(s)}</strong> {notes[s]||"조회 중…"}</div>)}</div>}
 
   <details open={!!desk}><summary>실시간 조회 결과 · 수익성 비교</summary>
@@ -18606,7 +18625,7 @@ ${summaryRows.join("\n")}
             </div> : null;
           })() : null}
           {!adminplusReplacementTargetLinkId&&!adminplusEnrollmentTargetMappingId?
-          <ShopPrices refs={(mappings===DEFAULT_MAPPINGS?[]:mappings).map(mapping=>{const account=adminplusAccounts.find(a=>a.id===adminPlusRuleForVendor(mapping.vendorName)?.accountId);const link=account?confirmedAdminPlusLinkForMapping(adminplusProductLinks,mapping,account):undefined;return {vendor:link?.vendorName||mapping.vendorName,code:link?.productCode||mapping.vendorCode,optionCode:link?.optionCode||"",accountId:link?.accountId||"",channel:mapping.channel,optionId:mapping.optionId,apiManaged:!!(link?.accountId||adminPlusRuleForVendor(mapping.vendorName)?.accountId)}})} openFiles={()=>openMappingWorkspace("fileCatalog")} onMappings={()=>openMappingWorkspace("mapping")} stopApi={()=>catalogStop.current?.abort()} w={supplierWatch} query={adminplusGlobalSearchQuery} apiRows={adminplusGlobalSearchRows} apiBusy={adminplusGlobalSearchBusy} apiMessage={adminplusGlobalSearchMessage} only={adminplusGlobalSearchActiveUnlimitedOnly} setOnly={setAdminplusGlobalSearchActiveUnlimitedOnly} change={setAdminplusGlobalSearchQuery} search={(key,force,retry)=>void searchAllAdminPlusProducts(key,force,retry)} reset={()=>{setAdminplusGlobalSearchQuery("");setAdminplusGlobalSearchRows([]);setAdminplusGlobalSearchMessage("")}}/>:
+          <ShopPrices lookup56={(term,only)=>callApi("/api/integrations/adminplus/catalog/search",{comparison56:true,term,activeUnlimitedOnly:only})} refs={(mappings===DEFAULT_MAPPINGS?[]:mappings).map(mapping=>{const account=adminplusAccounts.find(a=>a.id===adminPlusRuleForVendor(mapping.vendorName)?.accountId);const link=account?confirmedAdminPlusLinkForMapping(adminplusProductLinks,mapping,account):undefined;return {vendor:link?.vendorName||mapping.vendorName,code:link?.productCode||mapping.vendorCode,optionCode:link?.optionCode||"",accountId:link?.accountId||"",channel:mapping.channel,optionId:mapping.optionId,apiManaged:!!(link?.accountId||adminPlusRuleForVendor(mapping.vendorName)?.accountId)}})} openFiles={()=>openMappingWorkspace("fileCatalog")} onMappings={()=>openMappingWorkspace("mapping")} stopApi={()=>catalogStop.current?.abort()} w={supplierWatch} query={adminplusGlobalSearchQuery} apiRows={adminplusGlobalSearchRows} apiBusy={adminplusGlobalSearchBusy} apiMessage={adminplusGlobalSearchMessage} only={adminplusGlobalSearchActiveUnlimitedOnly} setOnly={setAdminplusGlobalSearchActiveUnlimitedOnly} change={setAdminplusGlobalSearchQuery} search={(key,force,retry)=>void searchAllAdminPlusProducts(key,force,retry)} reset={()=>{setAdminplusGlobalSearchQuery("");setAdminplusGlobalSearchRows([]);setAdminplusGlobalSearchMessage("")}}/>:
           <>
           <div className="filter-box api-filter-box adminplus-global-catalog-search">
             <label>
