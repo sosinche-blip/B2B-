@@ -8018,6 +8018,7 @@ function App() {
   const [adminplusGlobalSearchComplete, setAdminplusGlobalSearchComplete] = useState(true);
   const [adminplusGlobalSearchMessage, setAdminplusGlobalSearchMessage] = useState("연결된 모든 AdminPlus 업체 상품을 상품명으로 통합검색합니다.");
   const catalogStop=useRef<AbortController|null>(null);
+  const catalogTimes=useRef(new Map<string,number>());
   const goodCatalogParts=useRef(new Map<string,{at:number;result:ApiResult}>());
   const adminplusGlobalSearchCacheRef = useRef(new Map<string, { at: number; rows: AdminPlusGlobalCatalogRow[]; message: string; complete: boolean }>());
   const [adminplusReplacementTargetLinkId, setAdminplusReplacementTargetLinkId] = useState("");
@@ -13978,11 +13979,15 @@ function App() {
         ![account.label,account.vendorName].some(name=>["그로브","산들리에"].includes(String(name||"").replace(/\s/g,""))));
       const totalAccounts=allowed.length;
       if(!totalAccounts)throw Error("검색 가능한 업체 목록을 확인하세요.");
+      const measurements=new Map<string,number>();
+      const recoveredNames=new Set<string>();
       const callChunk=async(index:number)=>{
         const {account,offset}=allowed[index];
         const partKey=JSON.stringify([searchCacheKey,account.id,account.vendorName]);
         const hit=goodCatalogParts.current.get(partKey);
         if(!forceFresh&&hit&&Date.now()-hit.at<300000)return hit.result;
+        if(forceFresh)goodCatalogParts.current.delete(partKey);
+        const started=Date.now();
         const response=await callApi("/api/integrations/adminplus/catalog/search",{
           query,limit:100,activeUnlimitedOnly:adminplusGlobalSearchActiveUnlimitedOnly,
           accountOffset:offset,accountLimit:1
@@ -13992,6 +13997,11 @@ function App() {
           (Array.isArray(summary?.rows)&&summary.rows.some((x:any)=>x.accountId!==account.id)))
           throw Error("업체 목록 변경 · 다시 검색하세요.");
         if(!ctrl.signal.aborted&&Number(summary?.completedAccounts)===1&&!Number(summary?.partialAccounts)&&!Number(summary?.failedAccounts)){
+          const elapsed=Date.now()-started;
+          const name=account.vendorName||account.label||"업체명 미확인";
+          catalogTimes.current.set(account.id,elapsed);
+          measurements.set(name,elapsed);
+          if(Number(summary?.recoveredAccounts)>0)recoveredNames.add(name);
           const parts=goodCatalogParts.current;
           if(parts.size>=96)parts.delete(parts.keys().next().value!);
           parts.set(partKey,{at:Date.now(),result:response});
@@ -14221,6 +14231,9 @@ function App() {
           );
         };
 
+      // Keep the API roster offsets intact. Start one long request alongside short ones.
+      const queue=allowed.map(({account},i)=>({i,ms:catalogTimes.current.get(account.id)??0}))
+        .sort((a,b)=>a.ms-b.ms||a.i-b.i);
       let nextOffset = 0;
 
       const runSearchWorker =
@@ -14229,9 +14242,7 @@ function App() {
             !ctrl.signal.aborted && nextOffset <
             totalAccounts
           ) {
-            const offset =
-              nextOffset;
-
+            const offset = (nextOffset===0 && queue[queue.length-1].ms>=5000 ? queue.pop() : queue.shift())!.i;
             nextOffset += 1;
 
             try {
@@ -14316,7 +14327,8 @@ function App() {
 
       if (searchComplete) {
         const completedMessage = `"${query}" 포함 AdminPlus 상품 ${finalRows.length}건 · 연결업체 ${totalAccounts}개 전체 조회완료 · 느린업체 재시도복구 ${recoveredAccounts}개`;
-        setAdminplusGlobalSearchMessage(completedMessage+" · "+priceClock(Date.now())+" KST");
+        const timing=[...measurements].sort((a,b)=>b[1]-a[1]).slice(0,3).map(([n,v])=>n+" "+(v/1000).toFixed(1)+"초").join(", ");
+        setAdminplusGlobalSearchMessage(completedMessage+(recoveredNames.size?" ("+[...recoveredNames].join(", ")+")":"")+(timing?" · 응답시간 상위 "+timing:"")+" · "+priceClock(Date.now())+" KST");
       } else {
         const partialMessage = `"${query}" 부분검색 결과 ${finalRows.length}건 · 연결업체 ${totalAccounts}개 중 정상완료 ${completedAccounts}개 · 느린업체 재시도복구 ${recoveredAccounts}개 · 부분조회 ${partialAccounts}개${vendorSuffix(partialVendorNames)} · 완전실패 ${failedAccounts}개${vendorSuffix(failedVendorNames)}`;
         setAdminplusGlobalSearchMessage(partialMessage);
