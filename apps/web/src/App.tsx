@@ -8,6 +8,8 @@ import {
 import { createXlsxBlob, readSpreadsheetRows } from "./utils/spreadsheet";
 import { joinAddressParts } from "./utils/address";
 const FileOperationsWorkspace = React.lazy(() => import("./components/FileOperationsWorkspace"));
+const UnifiedCatalogResults = React.lazy(() => import("./components/UnifiedCatalogResults"));
+import type { MappingRef } from "./utils/unifiedCatalog";
 
 type Channel = "쿠팡" | "토스";
 type MenuKey = "업무비서" | "도매처" | "간편운영" | "매핑관리" | "쿠폰관리" | "스케줄러" | "운영설정";
@@ -1766,8 +1768,9 @@ type DeskRecall={key:string,only:boolean,at:number,lines:DeskLine[],stamp:string
 let deskRecents:DeskRecall[]=[]
 function recallValid(x:DeskRecall){return Date.now()-x.at>=0&&Date.now()-x.at<600000}
 function priceClock(ms:number){return new Date(ms).toLocaleTimeString("ko-KR",{timeZone:"Asia/Seoul"})}
-function ShopPrices({desk,query,w,apiRows,apiBusy,apiMessage,only,setOnly,search,change,reset,stopApi}:{desk?:DeskProps;query:string;w:SupplierWatch;apiRows:AdminPlusGlobalCatalogRow[];apiBusy:boolean;apiMessage:string;only:boolean;setOnly:(v:boolean)=>void;search:(key?:string,fresh?:boolean)=>void;change:(v:string)=>void;reset:()=>void;stopApi:()=>void}){
+function ShopPrices({desk,query,w,apiRows,apiBusy,apiMessage,only,setOnly,search,change,reset,stopApi,refs=[],onMappings}:{desk?:DeskProps;refs?:MappingRef[];onMappings?:()=>void;query:string;w:SupplierWatch;apiRows:AdminPlusGlobalCatalogRow[];apiBusy:boolean;apiMessage:string;only:boolean;setOnly:(v:boolean)=>void;search:(key?:string,fresh?:boolean)=>void;change:(v:string)=>void;reset:()=>void;stopApi:()=>void}){
  const [ready,setReady]=useState(false),[busy,setBusy]=useState(false),[limit,setLimit]=useState(30);
+ const [liveSearch,setLiveSearch]=useState(false);
  const [notes,note]=useState<Partial<Record<WatchShop,string>>>({});
  const [data,setData]=useState<Partial<Record<WatchShop,ShopPrice>>>({});
  const [request,renew]=useState(()=>Math.random().toString(36).slice(2));
@@ -1861,19 +1864,22 @@ function ShopPrices({desk,query,w,apiRows,apiBusy,apiMessage,only,setOnly,search
   <p className="vendorScope">API 검색 제외 · 그로브, 산들리에</p>
   {!desk&&<form onSubmit={e=>e.preventDefault()}>
    <input autoFocus id="supplyQuery" aria-label="상품명 직접검색" placeholder="상품명 입력 후 Enter" readOnly={waiting} value={query} onChange={e=>{submit("");note({});choose("전체");change(e.target.value)}}/>
-   <button type="submit" id={ready?"priceCZ":undefined} data-request={request} data-more="yes" data-stream="yes" disabled={waiting||!q} onClick={e=>{
+   <button type="submit" id={ready&&liveSearch?"priceCZ":undefined} data-request={request} data-more="yes" data-stream="yes" disabled={waiting||!q} onClick={e=>{
     e.preventDefault();if(waiting||!q)return;
     submit(q);choose("전체");setLimit(30);bump(n=>n+1);
-    begin();
+    if(liveSearch)begin(); else {setData({});note({});}
     search(q,fresh);
-   }}>{waiting?"조회 중…":ready?"통합 검색":"API 검색"}</button>
+   }}>{waiting?"조회 중…":"통합 검색"}</button>
    <button type="button" disabled={waiting} onClick={clear}>초기화</button>
   </form>}
   {desk?<p>API 조건 · {only?"판매 중 · 재고 무제한":"전체"} (상품 검색 메뉴에서 변경)</p>:<label className="jointCheck"><input type="checkbox" checked={only} disabled={waiting} onChange={e=>{setOnly(e.target.checked);submit("");choose("전체")}}/> API 판매 중 · 재고 무제한만 보기</label>}
-  {!ready&&<p>로그인 업체를 함께 검색하려면 Chrome 통합 조회 2.6.0을 켜고 새로고침하세요.</p>}
+  {!desk&&<label className="jointCheck"><input type="checkbox" checked={liveSearch} disabled={waiting||!ready} onChange={e=>setLiveSearch(e.target.checked)}/>로그인 도매처 실시간 조회도 실행 (필요 시)</label>}
+  {!ready&&<p>로그인 업체 실시간 조회는 Chrome 통합 조회 2.6.0이 필요합니다. 저장 엑셀 검색은 접속 없이 이용합니다.</p>}
   {submitted&&<p>API · {apiMessage}</p>}
   {apiBusy&&<button type="button" onClick={stopApi}>남은 API 조회 중지 · 받은 결과 유지</button>}
-  {submitted&&ready&&<div className="liveSources" role="status">{shops.map(s=><div key={s}><strong>{shopLabel(s)}</strong> {notes[s]||"조회 중…"}</div>)}</div>}
+  {!desk&&<React.Suspense fallback={<p>통합 상품목록 불러오는 중</p>}><UnifiedCatalogResults query={submitted===q?submitted:""} api={api} refs={refs} busy={apiBusy} onMappings={onMappings}/></React.Suspense>}
+  {submitted&&ready&&(desk||liveSearch)&&<div className="liveSources" role="status">{shops.map(s=><div key={s}><strong>{shopLabel(s)}</strong> {notes[s]||"조회 중…"}</div>)}</div>}
+  <details open={!!desk}><summary>기존 실시간 결과 · 수익성 비교 (선택)</summary>
   <div className="priceActions">
   {["전체","API","최고집","몬딱제주","월억도전","초록청년"].map((s,i)=><button type="button" key={s} className="supplierCount24" aria-pressed={s===filter} onClick={()=>{choose(s);setLimit(30)}}>{s} {(i===0?combined.length:groups[i-1].length)}{i===1?"상품":i>1?"옵션":"행"}</button>)}
   </div>
@@ -1890,6 +1896,7 @@ function ShopPrices({desk,query,w,apiRows,apiBusy,apiMessage,only,setOnly,search
 
   {!waiting&&submitted&&!rows.length&&<p>현재 표시할 결과가 없습니다. 업체별 조회 상태를 확인하세요.</p>}
   {!!combined.length&&<DeskOffers key={cycle} lines={combined} filter={filter} pending={waiting}/>}
+  </details>
  </section>}</div></>
 }
 
@@ -18486,7 +18493,7 @@ ${summaryRows.join("\n")}
           <div className="foTools"><button type="button" onClick={()=>openMappingWorkspace("fileCatalog")}>저장 상품목록 검색 · 매핑 대조 · 일괄엑셀</button><span className="muted">저장된 파일 검색은 도매사이트에 접속하지 않습니다.</span></div>
           <PanelHead
             title={adminplusReplacementTargetLinkId ? "AdminPlus 업체·상품 교체" : adminplusEnrollmentTargetMappingId ? "AdminPlus 미연결 상품 편입" : "상품 검색 · API 및 로그인 도매처"}
-            desc={adminplusReplacementTargetLinkId ? "공급가 감시 행의 엑셀매핑은 유지하고, 연결된 모든 AdminPlus 계정에서 새 업체·상품만 찾아 교체합니다." : adminplusEnrollmentTargetMappingId ? "쿠팡/토스 옵션ID와 엑셀매핑은 그대로 유지하고, 연결된 모든 AdminPlus 계정에서 신규로 연결할 업체·상품을 선택합니다." : "통합 검색으로 API 업체와 최고집·몬딱제주·월억도전을 함께 조회합니다. 최고집과 월억도전은 각각 최대 6개 상품, 몬딱제주는 최대 10페이지입니다. 초록청년은 검색할 때마다 벤더 목록을 확인하고 최신 옵션을 조회합니다. 임시 탭은 선택하지 마세요."}
+            desc={adminplusReplacementTargetLinkId ? "공급가 감시 행의 엑셀매핑은 유지하고, 연결된 모든 AdminPlus 계정에서 새 업체·상품만 찾아 교체합니다." : adminplusEnrollmentTargetMappingId ? "쿠팡/토스 옵션ID와 엑셀매핑은 그대로 유지하고, 연결된 모든 AdminPlus 계정에서 신규로 연결할 업체·상품을 선택합니다." : "연결된 API 업체와 이 브라우저에 저장한 상품목록을 한 번에 검색합니다. 로그인 업체의 실시간 검색은 필요할 때만 선택하세요."}
           />
           {adminplusReplacementTargetLinkId ? (() => {
             const target = adminplusProductLinks.find((row) => row.id === adminplusReplacementTargetLinkId);
@@ -18504,7 +18511,7 @@ ${summaryRows.join("\n")}
             </div> : null;
           })() : null}
           {!adminplusReplacementTargetLinkId&&!adminplusEnrollmentTargetMappingId?
-          <ShopPrices stopApi={()=>catalogStop.current?.abort()} w={supplierWatch} query={adminplusGlobalSearchQuery} apiRows={adminplusGlobalSearchRows} apiBusy={adminplusGlobalSearchBusy} apiMessage={adminplusGlobalSearchMessage} only={adminplusGlobalSearchActiveUnlimitedOnly} setOnly={setAdminplusGlobalSearchActiveUnlimitedOnly} change={setAdminplusGlobalSearchQuery} search={(key,force)=>void searchAllAdminPlusProducts(key,force)} reset={()=>{setAdminplusGlobalSearchQuery("");setAdminplusGlobalSearchRows([]);setAdminplusGlobalSearchMessage("")}}/>:
+          <ShopPrices refs={(mappings===DEFAULT_MAPPINGS?[]:mappings).map(mapping=>{const account=adminplusAccounts.find(a=>a.id===adminPlusRuleForVendor(mapping.vendorName)?.accountId);const link=account?confirmedAdminPlusLinkForMapping(adminplusProductLinks,mapping,account):undefined;return {vendor:link?.vendorName||mapping.vendorName,code:link?.productCode||mapping.vendorCode,optionCode:link?.optionCode||"",accountId:link?.accountId||"",channel:mapping.channel,optionId:mapping.optionId,apiManaged:!!(link?.accountId||adminPlusRuleForVendor(mapping.vendorName)?.accountId)}})} onMappings={()=>openMappingWorkspace("mapping")} stopApi={()=>catalogStop.current?.abort()} w={supplierWatch} query={adminplusGlobalSearchQuery} apiRows={adminplusGlobalSearchRows} apiBusy={adminplusGlobalSearchBusy} apiMessage={adminplusGlobalSearchMessage} only={adminplusGlobalSearchActiveUnlimitedOnly} setOnly={setAdminplusGlobalSearchActiveUnlimitedOnly} change={setAdminplusGlobalSearchQuery} search={(key,force)=>void searchAllAdminPlusProducts(key,force)} reset={()=>{setAdminplusGlobalSearchQuery("");setAdminplusGlobalSearchRows([]);setAdminplusGlobalSearchMessage("")}}/>:
           <>
           <div className="filter-box api-filter-box adminplus-global-catalog-search">
             <label>

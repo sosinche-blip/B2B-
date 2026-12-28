@@ -1,0 +1,4 @@
+.unifiedCatalog{margin:16px 0;border:1px solid #d3dbe5;border-radius:10px;padding:14px;background:#fff;color:#172235}
+.unifiedCatalog h3{margin:0 0 8px;font-size:17px}.unifiedCatalog p{font-size:13px;line-height:1.5;margin:8px 0}
+.ucFilters{display:flex;flex-wrap:wrap;gap:9px;align-items:flex-end}.ucFilters label{display:flex;align-items:center;gap:5px;font-size:13px}.ucFilters input:not([type=checkbox]){max-width:175px}
+.ucTable{overflow:auto;max-width:100%;margin-top:10px}.ucTable table{min-width:1080px;width:100%;border-collapse:collapse}.ucTable td,.ucTable th{padding:8px;border-bottom:1px solid #e0e5ea;text-align:left;vertical-align:top;font-size:13px}.ucTable th{background:#edf2f7;white-space:nowrap}.ucTable small{display:block;color:#506174;font-size:12px;line-height:1.45;overflow-wrap:anywhere}.ucTable strong{display:block;font-weight:600}.ucTable button{margin-top:5px;font-size:12px}

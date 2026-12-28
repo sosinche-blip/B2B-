@@ -1,0 +1,17 @@
+const assert=require("node:assert/strict"),path=require("node:path"),fs=require("node:fs"),vm=require("node:vm");
+const root=path.resolve(__dirname,".."),esbuild=require("esbuild");
+const output=esbuild.buildSync({entryPoints:[path.join(root,"apps/web/src/utils/unifiedCatalog.ts")],bundle:true,write:false,platform:"node",format:"cjs"}).outputFiles[0].text;
+const box={module:{exports:{}},exports:{},require};box.exports=box.module.exports;vm.runInNewContext(output,box);
+const {joinUnified,sortUnified,unifiedCost,unifiedUnavailable}=box.module.exports;
+const s=(over={})=>({vendor:"PBF",code:"001",optionCode:"01",name:"햇배 3kg",option:"5~9과",category:"",origin:"",price:7900,extra:null,priceMode:"final",shipping:3000,shippingConfirmed:true,shippingRule:"",shippingMode:"order",weightG:3000,declaredWeight:"3kg",grade:"A",size:"5~9과",status:"판매중",url:"",source:"sample.xlsx",checkedAt:"2026-12-28",firstPrice:8000,previousPrice:null,missing:false,...over});
+const p=(over={})=>({accountId:"a1",accountLabel:"p",vendorName:"PBFCOMPANY",productCode:"001",name:"햇배",price:7500,stock:"unlimited",status:"active",lastUpdatedAt:"",options:[{optionCode:"01",optionName:"3kg",stock:"unlimited"}],...over});
+const m={vendor:"PBFCOMPANY",code:"001",optionCode:"01",accountId:"a1",channel:"쿠팡",optionId:"0001",apiManaged:true};
+let r=joinUnified([p()],[s()],"배",[m]);assert.equal(r.length,1);assert.equal(r[0].mapping.length,1);assert.equal(unifiedCost(r[0],"landed"),10900);assert.equal(r[0].api.price,7500);console.log("PASS exact vendor alias/product/option joined; stored landed price independent of API");
+assert.equal(joinUnified([p()],[s({optionCode:"02"})],"배",[]).length,2);assert.equal(joinUnified([p()],[s({vendor:"other"})],"배",[]).length,2);assert.equal(joinUnified([p()],[s({code:"1"})],"배",[]).length,2);console.log("PASS wrong option / supplier / leading-zero product never joined");
+assert.equal(joinUnified([p(),p({accountId:"a2"})],[s()],"배",[]).length,3);assert.equal(joinUnified([p({options:[{optionCode:"",optionName:"A",stock:""},{optionCode:"",optionName:"B",stock:""}]})],[s({optionCode:""})],"배",[]).length,3);console.log("PASS ambiguous accounts or missing option codes kept separately");
+assert.equal(joinUnified([p()],[s({missing:true})],"배",[])[0].saved,undefined);assert.equal(joinUnified([],[s()],"없음",[]).length,0);assert.equal(joinUnified([],[s()],"",[]).length,0);console.log("PASS outdated removed products and nonmatching files excluded");
+assert.equal(joinUnified([p()],[s()],"배",[{...m,accountId:"wrong"}])[0].mapping.length,0);assert.equal(joinUnified([],[s()],"배",[m])[0].mapping.length,0);console.log("PASS API mapping requires exact account");
+r=joinUnified([p({options:[{optionCode:"01",optionName:"3kg",stock:"0"}]})],[s()],"배",[]);assert(unifiedUnavailable(r[0]));assert.equal(unifiedCost(joinUnified([p()],[],"배",[])[0],"landed"),null);assert.equal(unifiedCost(joinUnified([],[s({shippingConfirmed:false})],"배",[])[0],"landed"),null);console.log("PASS sold-out and unknown shipping not assumed");
+r=joinUnified([p({productCode:"002"})],[s()],"배",[]);assert.equal(sortUnified(r,"landed")[0].code,"001");console.log("PASS known total sorted before unknown");
+const input=[s()],before=JSON.stringify(input),api=[p()],beforeApi=JSON.stringify(api);joinUnified(api,input,"배",[m]);assert.equal(JSON.stringify(input),before);assert.equal(JSON.stringify(api),beforeApi);console.log("PASS original source rows untouched");console.log("Verified read-only unified comparison.");
+
