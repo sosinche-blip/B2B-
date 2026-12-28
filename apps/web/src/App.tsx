@@ -1896,7 +1896,7 @@ function ShopPrices({lookup56,desk,query,w,apiRows,apiBusy,apiMessage,only,setOn
     showStored(null);choose("전체");submit(key);bump(n=>n+1);change(key);begin(key);search(key,fresh)
   }}/>}
   <div className="deskRecent">
-   <label className="deskMode"><input type="checkbox" checked={fresh} disabled={waiting} onChange={e=>refresh(e.target.checked)}/>새 검색 시 API 캐시 건너뛰기</label>
+   <label className="deskMode"><input type="checkbox" checked={fresh} disabled={waiting} onChange={e=>refresh(e.target.checked)}/>동일 검색어 임시 결과 건너뛰기</label>
    {recent.length>0&&<><strong>최근 결과 다시 보기 · 10분</strong>{recent.filter(recallValid).map(v=><button type="button" disabled={waiting} key={v.at} onClick={()=>{if(recallValid(v))showStored(v);else setRecent(deskRecents.filter(recallValid))}}>{v.key} · {priceClock(v.at)} · {v.only?"무제한":"전체"}</button>)}</>}
   </div>
   {stored&&<section className="shopPrices jointSearch">
@@ -1915,15 +1915,15 @@ function ShopPrices({lookup56,desk,query,w,apiRows,apiBusy,apiMessage,only,setOn
     setBook56(null);submit(q);choose("전체");setLimit(30);bump(n=>n+1);
     if(liveSearch)begin(); else {setData({});note({});}
     search(q,fresh);
-   }}>{waiting?"조회 중…":"통합 검색"}</button>
+   }}>{waiting?"조회 중…":"API 직접검색 + 엑셀"}</button>
    <button type="button" disabled={waiting} onClick={clear}>초기화</button>
   </form>}
   {desk?<p>API 조건 · {only?"판매 중 · 재고 무제한":"전체"} (상품 검색 메뉴에서 변경)</p>:<label className="jointCheck"><input type="checkbox" checked={only} disabled={waiting} onChange={e=>{setOnly(e.target.checked);submit("");choose("전체")}}/> API 판매 중 · 재고 무제한만 보기</label>}
   {!desk&&lookup56&&<>
-   <button type="button" disabled={waiting||!q||q.length>80} onClick={()=>{void find56()}}>{busy56?"저장본 검색 중":"서버 저장본 + 엑셀 검색"}</button>
+   <button type="button" disabled={waiting||!q||q.length>80} onClick={()=>{void find56()}}>{busy56?"저장본 검색 중":"이전 API 보관본 + 엑셀 검색"}</button>
    {book56?.q===q&&book56.only===only&&(book56.error?<p role="alert">서버 저장본 검색을 사용할 수 없습니다. 자동으로 실시간 조회하지 않습니다.</p>:<section>
-    <h3>비교 전용 · API 가격은 서버 저장 시점 기준</h3>
-    <p>발주 전 옵션·가격·재고를 다시 확인하세요. 업체당 최대 200개 상품입니다.</p>
+    <h3>이전 보관본 · API 가격은 저장 당시 기준</h3>
+    <p>자동 갱신하지 않는 참고 자료입니다. 최신 정보는 API 직접검색을 이용하세요. 업체당 최대 200개 상품입니다.</p>
     {book56.sources.map((s:any,i:number)=><div key={i}>{s.vendor} · {s.at?new Date(s.at).toLocaleString("ko-KR",{timeZone:"Asia/Seoul"})+" KST":"미수집"} · {s.reason}{s.stale?" · 최신 확인 필요":""}{s.limited?" · 일부만 표시":""}</div>)}
     <React.Suspense fallback={<p>상품목록 읽는 중</p>}><UnifiedCatalogResults query={q} api={book56.rows} refs={refs} busy={false} onMappings={onMappings}/></React.Suspense></section>)}
   </>}
