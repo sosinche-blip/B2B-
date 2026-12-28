@@ -51,7 +51,7 @@ export function landed(r: CatalogRow): number | null { const p=unitPrice(r);if(p
 export function perWeight(r: CatalogRow,g: number): number | null { const c=landed(r);return c===null||!r.weightG?null:Math.round(c/r.weightG*g*100)/100; }
 export function unavailable(status: string) { return /품절|판매\s*(?:중지|종료|중단|불가)|단종|재고\s*(?:없|부족|[:：]?\s*0\b)|sold.?out|inactive|unavailable/i.test(status); }
 export function isPaid(status: string) { return ["결제완료","신규주문","발주확인전","PAYED","PAYMENT_COMPLETED","PAYMENT_COMPLETE","ACCEPT"].includes(text(status).toUpperCase()); }
-export function isPreparing(status: string) { return ["상품준비중","배송준비중","PREPARING","INSTRUCT","DEPARTURE_WAIT"].includes(text(status).toUpperCase()); }
+export function isPreparing(status: string) { return ["상품준비중","배송준비중","PREPARING","PREPARING_PRODUCT","INSTRUCT","DEPARTURE_WAIT"].includes(text(status).toUpperCase()); }
 export function invalidated(status: string) { return /취소|반품|환불|교환|CANCEL|RETURN|REFUND|EXCHANGE/i.test(status); }
 export function catalogFromRows(rows:string[][], map:ColumnMap, vendor:string, source:string, at:string, priceMode:"final"|"base", shippingConfirmed:boolean,shippingMode:CatalogRow["shippingMode"]="unknown"):CatalogRow[] {
  if(!vendor.trim())throw Error("도매처를 선택하세요.");
@@ -96,7 +96,8 @@ export function batchPlan(input:FileOrder[],mappings:FileMapping[],catalog:Catal
   const now=currentOrders.filter(r=>orderKey(r)===orderKey(row)),current=now.length===1?now[0]:undefined;
   if(now.length>1)reasons.push("현재 주문 식별 충돌");
   if(current&&invalidated(current.status))reasons.push("현재 주문 취소·반품·환불 제외");
-  if(current?.trackingNo)reasons.push("기등록 송장 제외");
+  if(current&&row.shipmentBoxId&&current.shipmentBoxId&&row.shipmentBoxId!==current.shipmentBoxId)reasons.push("배송번호 불일치");
+   if(current?.trackingNo)reasons.push("기등록 송장 제외");
   const product=mapping?matchCatalog(mapping,catalog):undefined;
   let quantity:number|null=null,cost:number|null=null;
   if(kind==="purchase"){
@@ -124,9 +125,11 @@ export function batchPlan(input:FileOrder[],mappings:FileMapping[],catalog:Catal
     if(!row.qty||row.qty!==current.qty)reasons.push("상품 수량 불일치·누락");
     if(row.channel==="쿠팡"&&(!current.shipmentBoxId||identifierProblem(current.shipmentBoxId)))reasons.push("쿠팡 배송번호 미확인");
    }
+   if(current?.b2bOrderNo&&current.b2bOrderNo!==row.b2bOrderNo)reasons.push("B2B 발주번호 불일치");
    if(!row.b2bOrderNo||identifierProblem(row.b2bOrderNo))reasons.push("B2B 발주번호 필요");
    if(!past.has(orderKey(row)))reasons.push("기존 발주 이력 대조 필요");
    if(!sourceVendor||sourceVendor!==mapping?.vendor)reasons.push("공식 송장파일의 도매처와 기존 매핑 연결 확인 필요");
+   if(row.trackingNo&&input.some(x=>x!==row&&x.trackingNo===row.trackingNo&&x.orderNo!==row.orderNo))reasons.push("다른 주문과 같은 송장 · 합배송 확인 필요");
    if(!row.carrier||!/^\d{8,20}$/.test(row.trackingNo))reasons.push("택배사·운송장번호 확인 필요");
    quantity=row.qty;
   }

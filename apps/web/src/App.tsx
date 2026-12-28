@@ -1095,7 +1095,7 @@ const MAPPING_AUTO_UNLINK_REVISION = "v259-r5-3-1-auto-unlink-adminplus-match-20
 const MAPPING_IDENTITY_CHANGE_ONLY_REVISION = "v259-r5-3-2-identity-change-only-20260828";
 // v259-r5-4-price-final-change-time-20260828
 // v259-r5-5-system-stability-20260828
-const APP_VERSION = `${UI_RELEASE_REVISION} 무료운영 최적화 · UI 정렬 통합 · V257 현황기간/집계 · V256 매핑정책 · 쿠폰 R10 유지`;
+const APP_VERSION = `${UI_RELEASE_REVISION} · 통합 검색 · 엑셀 · 수동 갱신`;
 // 회귀검증 호환 표식: V208 어드민플러스 다계정·자동발주·송장자동화
 const STORAGE_KEY = "b2b_operation_current_state";
 const LEGACY_STORAGE_KEYS = ["b2b_operation_v45_state"];
@@ -1131,7 +1131,7 @@ const DEFAULT_ORDER_API_FILTER: OrderApiFilter = {
 type WatchShop="cz"|"flow"|"mont"|"wall";
 type WatchItem={shop:WatchShop;product:string;name:string;option:string;first:number;prev:number;price:number;status:string;at:string;missing:boolean};
 type WatchEvent=WatchItem&{reason:string;seen:boolean};
-type WatchBook={items:Record<string,WatchItem>;events:WatchEvent[]};
+type WatchBook={manual?:Partial<Record<WatchShop,{at:string;keyword:string;count:number}>>;items:Record<string,WatchItem>;events:WatchEvent[]};
 const watchKey="sosinche.price.history.v1";
 function emptyBook():WatchBook{return {items:{},events:[]}}
 function updateBook(book:WatchBook,shop:WatchShop,r:any,at:string){
@@ -1167,7 +1167,7 @@ function updateBook(book:WatchBook,shop:WatchShop,r:any,at:string){
   items[key]={...p,missing:true};
   events.push({...p,at,prev:p.price,missing:true,reason:products.has(p.product)?"옵션 미확인":"상품명 미확인",seen:false});
  }
- return {items,events:[...events,...book.events].slice(0,500)};
+ return {...book,items,events:[...events,...book.events].slice(0,500)};
 }
 function watchRead():WatchBook{
  const raw=localStorage.getItem(watchKey);
@@ -1179,50 +1179,85 @@ function watchRead():WatchBook{
 const shopLabel=(s:WatchShop)=>({cz:"최고집",flow:"초록청년",mont:"몬딱제주",wall:"월억도전"})[s];
 function useSupplierWatch(){
  const [book,setBook]=useState(emptyBook),[notice,setNotice]=useState(""),[ready,setReady]=useState(false);
+ const [manualReady,setManualReady]=useState(false);
  const [jobs,setJobs]=useState<Partial<Record<WatchShop,string>>>({});
- async function save(shop?:WatchShop,r?:any,ack?:WatchEvent[]){
+ async function save(shop?:WatchShop,r?:any,ack?:WatchEvent[],keyword=""){
   try{
    await navigator.locks.request(watchKey,()=>{
     const b=watchRead(),at=new Date().toLocaleString("ko-KR",{timeZone:"Asia/Seoul"});
     const ids=new Set(ack?.map(x=>JSON.stringify(x)));
     const next=shop?updateBook(b,shop,r,at):{...b,events:b.events.map(x=>ids.has(JSON.stringify(x))?{...x,seen:true}:x)};
+    if(shop)next.manual={...b.manual,[shop]:{at:new Date().toISOString(),keyword,count:r.rows.length}};
     localStorage.setItem(watchKey,JSON.stringify(next));setBook(next);
     setNotice(shop?shopLabel(shop)+" · 옵션 "+r.rows.length+"개 저장 · "+at+" KST":"표시한 변동을 확인했습니다.");
    });
+  return true;
   }catch(e){setNotice("기록 유지 · "+(e instanceof Error&&/^[가-힣]/.test(e.message)?e.message:"브라우저 저장 공간과 권한을 확인하세요."))}
  }
  useEffect(()=>{
   const load=()=>{try{setBook(watchRead())}catch{setNotice("저장 기록을 열 수 없습니다.")}};
-  const check=()=>setReady(document.documentElement.dataset.sosincheWatch==="240");
+  const check=()=>{setReady(document.documentElement.dataset.sosincheWatch==="240");setManualReady(document.documentElement.dataset.sosincheManual==="1")};
   const tick=(ev:Event)=>{
    let d;try{d=JSON.parse((ev as CustomEvent).detail)}catch{return}
    if(!d||!(["cz","flow","mont","wall"].includes(d.shop))||typeof d.keyword!=="string")return;
    const shop:WatchShop=d.shop;
-   const active=d.state==="reading"||d.state==="done";
-   setJobs(j=>({...j,[shop]:active?(d.keyword||"전체")+(d.state==="reading"?" · 조회 중":" · 매시간"):""}));
+   const label=(v:string)=>setJobs(j=>({...j,[shop]:v}));
    if(d.state==="done"){
-    save(shop,d.result);
-    if(d.result?.state==="ok"&&Array.isArray(d.result.rows)&&d.result.rows.length<=5000&&d.result.rows.every((x:any)=>x&&typeof x.name==="string"&&typeof x.option==="string"&&typeof x.status==="string"&&Number.isSafeInteger(x.price))){
-     priceMemory[shop]={rows:d.result.rows,partial:false,products:Number(d.result.products),total:Number(d.result.total),query:d.keyword,at:new Date().toLocaleString("ko-KR",{timeZone:"Asia/Seoul"})};
-     document.dispatchEvent(new Event("watchDisplay"));
-    }
-   }else if(!active){
-    const labels=new Map([["login","로그인 필요"],["missing","벤더 목록을 열어주세요"],["partial","일부 조회 · 검색어를 좁혀주세요"],["duplicate","다른 탭에서 감시 중"],["busy","다른 조회 진행 중"],["stopped","사용자 요청"],["account","계정 확인 필요"],["multiple","벤더 목록을 하나만 남겨주세요"],["empty","검색 결과 없음"]]);
-    setNotice(shopLabel(shop)+" · 이 탭 자동 조회 중지 · "+(labels.get(d.state)||"업체 화면과 확장 연결을 확인하세요."));
+    label("저장 중");
+    void save(shop,d.result,undefined,d.keyword).then(ok=>label(ok?"저장 완료":"검증·저장 실패"));
+   }else{
+    const labels:Record<string,string>={queued:"대기 중",reading:"조회 중",login:"로그인 필요",missing:"벤더 목록 필요",partial:"일부 조회 · 저장 보류",duplicate:"다른 탭 조회 중",busy:"이미 조회 중",account:"계정 확인",multiple:"벤더 탭 중복",empty:"검색 결과 없음",timeout:"시간 초과",vendor:"업체 확인",query:"검색어 확인"};
+    label(labels[d.state]||"조회 실패 · 기존 자료 유지");
    }
+
   };
   load();check();window.addEventListener("storage",load);document.addEventListener("watchReady",check);document.addEventListener("supplyTick",tick);
   return ()=>{window.removeEventListener("storage",load);document.removeEventListener("watchReady",check);document.removeEventListener("supplyTick",tick)};
  },[]);
- return {book,notice,jobs,ready,save};
+ return {book,notice,jobs,ready,save,manualReady,running:Object.values(jobs).some(x=>x==="대기 중"||x==="조회 중"||x==="저장 중")};
 }
 type SupplierWatch=ReturnType<typeof useSupplierWatch>;
-function WatchControls({w,query,busy}:{w:SupplierWatch;query?:string;busy?:boolean}){
- return <div className="watchTools">
- {query!==undefined&&<p>시작하면 지금 한 번, 이후 1시간마다 조회합니다. 초록청년 외에는 시작할 때 입력한 검색어를 사용합니다. 탭을 닫거나 새로고침하면 중지됩니다.</p>}
- {(["cz","flow","mont","wall"] as const).map(s=>w.jobs[s]?<button key={s} type="button" data-watch-shop={s} data-stop="yes">{shopLabel(s)} {w.jobs[s]} · 중지</button>:query!==undefined?<button key={s} type="button" disabled={!w.ready||busy||(!query&&s!=="flow")||Object.values(w.jobs).some(x=>x?.endsWith("조회 중"))} data-watch-shop={s}>{shopLabel(s)} 자동 조회 시작</button>:null)}
- <p role="status">{!w.ready?"통합 조회 2.6.0을 다시 로드하세요. ":null}{w.notice} · 로그인 업체 미확인 변동 {w.book.events.filter(x=>!x.seen).length}건 · 매칭·가격 감시에서 확인</p></div>
+function WatchControls({w,query,busy,openFiles}:{w:SupplierWatch;query?:string;busy?:boolean;openFiles?:()=>void}){
+ const [excel,setExcel]=useState<Record<string,string>>({}),[failed,setFailed]=useState(false)
+ const [now,setNow]=useState(Date.now)
+ useEffect(()=>{
+  if(query===undefined)return
+  let alive=true
+  const read=()=>{setNow(Date.now());import("./utils/catalogStore").then(m=>m.loadCatalog()).then(c=>{
+   if(!alive)return
+   const dates:Record<string,string>={}
+   for(const u of c.updates)if(!dates[u.vendor]||Date.parse(u.at)>Date.parse(dates[u.vendor]))dates[u.vendor]=u.at
+   setExcel(dates);setFailed(false)
+  }).catch(()=>{if(alive)setFailed(true)})}
+  read();window.addEventListener("focus",read)
+  const clock=window.setInterval(()=>setNow(Date.now()),60000)
+  return ()=>{alive=false;window.removeEventListener("focus",read);window.clearInterval(clock)}
+ },[query===undefined])
+ if(query===undefined)return <p role="status">{w.notice}</p>
+ const links={cz:"https://partner.choigozip.co.kr/",flow:"https://app.orderflow.kr/seller/hub/vendors",mont:"https://monttakjeju.com/admin/partner-product",wall:"https://walldob2b.com/"}
+ const list:WatchShop[]=["cz","flow","mont","wall"]
+ const valid=/^[가-힣a-zA-Z0-9 .()\[\]_-]{1,35}$/.test(query)
+ const blocked=busy||!w.manualReady||w.running
+ const stamp=(raw?:string)=>{
+  const t=Date.parse(raw||"")
+  if(!Number.isFinite(t))return "기록 없음"
+  return <>{new Date(t).toLocaleString("ko-KR",{timeZone:"Asia/Seoul",month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit",hour12:false})}{Math.max(now,Date.now())-t>=86400000&&<strong className="manualOld">갱신 필요</strong>}</>
+ }
+ const shown=Object.values(w.book.items).filter(x=>!x.missing&&query&&[x.name,x.option,x.product].join(" ").toLowerCase().replace(/\s/g,"").includes(query.toLowerCase().replace(/\s/g,"")))
+ return <section className="manualPanel">
+  <div className="manualTop"><strong>로그인 도매처 · 수동 갱신</strong><button type="button" data-manual-shop="all" disabled={blocked||!valid}>전체 수동 갱신 (4곳)</button></div>
+  <p>위 검색어의 가격·재고만 갱신합니다. 초록청년은 벤더 목록을 열고 전체 조회합니다. 엑셀 원본과 기존 매핑은 유지합니다.</p>
+  {!w.manualReady&&<p role="alert">통합 조회 확장을 새로고침한 뒤 이 페이지를 다시 여세요. 저장 목록은 계속 검색할 수 있습니다.</p>}
+  {!valid&&<p>검색어를 1~35자로 입력하세요. 한글·영문·숫자·공백과 . ( ) [ ] _ - 를 사용할 수 있습니다.</p>}
+  <div className="manualScroll"><table><thead><tr><th>도매처 ↗</th><th>최근 조회 성공 (KST)</th><th>엑셀 저장 (KST)</th><th>이번 조회</th><th>작업</th></tr></thead><tbody>
+  {list.map(s=>{const v=w.book.manual?.[s];return <tr key={s}><td><a target="_blank" rel="noopener noreferrer" href={links[s]}>{shopLabel(s)}</a></td><td>{stamp(v?.at)}{v&&<small>{v.keyword||"전체"} · {v.count}옵션</small>}</td><td>{failed?"읽기 실패":stamp(excel[shopLabel(s)])}</td><td aria-live="polite">{w.jobs[s]||"미조회"}</td><td><button type="button" data-manual-shop={s} disabled={blocked||(s!=="flow"&&!valid)}>갱신</button></td></tr>})}
+  <tr><td><a target="_blank" rel="noopener noreferrer" href="https://modoobbs.baljumoap.com/ZProduct/GoodsList">신선천재</a></td><td>엑셀 전용</td><td>{failed?"읽기 실패":stamp(excel["신선천재"])}</td><td>직접 등록</td><td><button type="button" disabled={!openFiles||w.running} onClick={openFiles}>엑셀 등록</button></td></tr>
+  </tbody></table></div>
+  <p role="status">{w.notice}</p>
+  {query&&<details><summary>저장한 가격·재고 중 검색어 일치 {shown.length}개</summary><div className="manualScroll"><table><thead><tr><th>업체</th><th>상품 / 옵션</th><th>최초 / 최근 공급가</th><th>상태</th><th>확인 시각</th></tr></thead><tbody>{shown.map(x=><tr key={supplyId(x)}><td>{shopLabel(x.shop)}</td><td>{x.name} / {x.option}</td><td>{watchMoney(x.first)} / {watchMoney(x.price)}</td><td>{x.status}</td><td>{x.at}</td></tr>)}</tbody></table></div></details>}
+ </section>
 }
+
 function watchMoney(n:number){return Number.isFinite(n)?n.toLocaleString("ko-KR")+"원":"—"}
 function watchDiff(a:number,b:number){
  if(!Number.isFinite(a)||!Number.isFinite(b)||a===b)return "";
@@ -1355,7 +1390,7 @@ function SupplierMonitor({w,alerts,cp,ts,maps}:{w:SupplierWatch;alerts:AdminPlus
   {!event&&!x.missing&&<SalePicker item={x} ctx={ctx}/>}
   {event&&(event.seen?"확인 완료":<button type="button" onClick={()=>w.save(undefined,undefined,[event])}>확인</button>)}</article>})}
  </>}
- {!count&&!(tab==="연결 관리"&&state.sales.some(v=>!w.book.items[v.supplier]))&&<p>{tab==="변동"&&!q?"기록된 변동이 없습니다. 상품 검색에서 첫 조회를 하면 기준가가 저장됩니다.":"표시할 항목이 없습니다."}</p>}
+ {!count&&!(tab==="연결 관리"&&state.sales.some(v=>!w.book.items[v.supplier]))&&<p>{tab==="변동"&&!q?"기록된 변동이 없습니다. 수동 갱신에 성공하면 기준가가 저장됩니다.":"표시할 항목이 없습니다."}</p>}
  {count>limit&&<button type="button" onClick={()=>more(limit+20)}>더 보기 · {limit} / {count}</button>}
  <WatchControls w={w}/></div>
 }
@@ -1768,7 +1803,7 @@ type DeskRecall={key:string,only:boolean,at:number,lines:DeskLine[],stamp:string
 let deskRecents:DeskRecall[]=[]
 function recallValid(x:DeskRecall){return Date.now()-x.at>=0&&Date.now()-x.at<600000}
 function priceClock(ms:number){return new Date(ms).toLocaleTimeString("ko-KR",{timeZone:"Asia/Seoul"})}
-function ShopPrices({desk,query,w,apiRows,apiBusy,apiMessage,only,setOnly,search,change,reset,stopApi,refs=[],onMappings}:{desk?:DeskProps;refs?:MappingRef[];onMappings?:()=>void;query:string;w:SupplierWatch;apiRows:AdminPlusGlobalCatalogRow[];apiBusy:boolean;apiMessage:string;only:boolean;setOnly:(v:boolean)=>void;search:(key?:string,fresh?:boolean)=>void;change:(v:string)=>void;reset:()=>void;stopApi:()=>void}){
+function ShopPrices({desk,query,w,apiRows,apiBusy,apiMessage,only,setOnly,search,change,reset,stopApi,refs=[],onMappings,openFiles}:{openFiles?:()=>void;desk?:DeskProps;refs?:MappingRef[];onMappings?:()=>void;query:string;w:SupplierWatch;apiRows:AdminPlusGlobalCatalogRow[];apiBusy:boolean;apiMessage:string;only:boolean;setOnly:(v:boolean)=>void;search:(key?:string,fresh?:boolean)=>void;change:(v:string)=>void;reset:()=>void;stopApi:()=>void}){
  const [ready,setReady]=useState(false),[busy,setBusy]=useState(false),[limit,setLimit]=useState(30);
  const [liveSearch,setLiveSearch]=useState(false);
  const [notes,note]=useState<Partial<Record<WatchShop,string>>>({});
@@ -1791,7 +1826,7 @@ function ShopPrices({desk,query,w,apiRows,apiBusy,apiMessage,only,setOnly,search
     const value={rows:r.rows,partial:!!r.partial,products:r.products,total:r.total,query:p.query,at:new Date().toLocaleTimeString("ko-KR",{timeZone:"Asia/Seoul"})};
     priceMemory[shop]=value;
     setData(prev=>({...prev,[shop]:value}));
-    if(!desk&&r.partial===false)void w.save(shop,r);
+    // 수동 검색은 감시 기준값을 덮어쓰지 않습니다.
     const hits=shop==="flow"?r.rows.filter((x:PriceItem)=>norm(x.name+" "+x.option).includes(norm(p.query))).length:r.rows.length;
     message=hits+"개 옵션"+(shop==="flow"?" / 조회 "+r.rows.length+"개":"")+" · "+value.at+(r.partial?" · 일부 조회, 기준가 유지":"");
    }
@@ -1814,7 +1849,7 @@ function ShopPrices({desk,query,w,apiRows,apiBusy,apiMessage,only,setOnly,search
  }
  const norm=(s:string)=>s.toLowerCase().replace(/\s+/g,"");
  const [submitted,submit]=useState(""),[filter,choose]=useState("전체");
- const waiting=!!busy||apiBusy;
+ const waiting=!!busy||apiBusy||w.running;
  const cz=submitted&&submitted===q&&data.cz?.query===q?data.cz:undefined;
  const api=submitted&&submitted===q?apiRows:[];
  const flow=(submitted&&submitted===q?data.flow?.rows||[]:[]).filter(x=>norm(x.name+" "+x.option).includes(norm(q)));
@@ -1873,17 +1908,19 @@ function ShopPrices({desk,query,w,apiRows,apiBusy,apiMessage,only,setOnly,search
    <button type="button" disabled={waiting} onClick={clear}>초기화</button>
   </form>}
   {desk?<p>API 조건 · {only?"판매 중 · 재고 무제한":"전체"} (상품 검색 메뉴에서 변경)</p>:<label className="jointCheck"><input type="checkbox" checked={only} disabled={waiting} onChange={e=>{setOnly(e.target.checked);submit("");choose("전체")}}/> API 판매 중 · 재고 무제한만 보기</label>}
-  {!desk&&<label className="jointCheck"><input type="checkbox" checked={liveSearch} disabled={waiting||!ready} onChange={e=>setLiveSearch(e.target.checked)}/>로그인 도매처 실시간 조회도 실행 (필요 시)</label>}
+  {!desk&&<WatchControls w={w} query={q} busy={waiting} openFiles={openFiles}/>}
+  {!desk&&<label className="jointCheck"><input type="checkbox" checked={liveSearch} disabled={waiting||!ready} onChange={e=>setLiveSearch(e.target.checked)}/>통합 검색 때 로그인 업체도 다시 조회 (저장 안 함)</label>}
   {!ready&&<p>로그인 업체 실시간 조회는 Chrome 통합 조회 2.6.0이 필요합니다. 저장 엑셀 검색은 접속 없이 이용합니다.</p>}
   {submitted&&<p>API · {apiMessage}</p>}
   {apiBusy&&<button type="button" onClick={stopApi}>남은 API 조회 중지 · 받은 결과 유지</button>}
   {!desk&&<React.Suspense fallback={<p>통합 상품목록 불러오는 중</p>}><UnifiedCatalogResults query={submitted===q?submitted:""} api={api} refs={refs} busy={apiBusy} onMappings={onMappings}/></React.Suspense>}
   {submitted&&ready&&(desk||liveSearch)&&<div className="liveSources" role="status">{shops.map(s=><div key={s}><strong>{shopLabel(s)}</strong> {notes[s]||"조회 중…"}</div>)}</div>}
-  <details open={!!desk}><summary>기존 실시간 결과 · 수익성 비교 (선택)</summary>
+
+  <details open={!!desk}><summary>실시간 조회 결과 · 수익성 비교</summary>
   <div className="priceActions">
   {["전체","API","최고집","몬딱제주","월억도전","초록청년"].map((s,i)=><button type="button" key={s} className="supplierCount24" aria-pressed={s===filter} onClick={()=>{choose(s);setLimit(30)}}>{s} {(i===0?combined.length:groups[i-1].length)}{i===1?"상품":i>1?"옵션":"행"}</button>)}
   </div>
-  <details><summary>{desk?"도매처 로그인":"도매처 로그인 · 자동 조회"}</summary>
+  <details><summary>{desk?"도매처 로그인":"도매처 로그인"}</summary>
    <div className="priceActions">
    <a href="https://monttakjeju.com/admin/partner-product" target="_blank" rel="noopener noreferrer">몬딱제주 ↗</a>
    <a href="https://walldob2b.com/" target="_blank" rel="noopener noreferrer">월억도전 ↗</a>
@@ -1891,7 +1928,7 @@ function ShopPrices({desk,query,w,apiRows,apiBusy,apiMessage,only,setOnly,search
    <a href="https://app.orderflow.kr/seller/hub/vendors" target="_blank" rel="noopener noreferrer">벤더 목록 ↗</a>
 
    </div>
-   {!desk&&<WatchControls w={w} query={q} busy={waiting}/>}
+ 
   </details>
 
   {!waiting&&submitted&&!rows.length&&<p>현재 표시할 결과가 없습니다. 업체별 조회 상태를 확인하세요.</p>}
@@ -7853,7 +7890,7 @@ function App() {
   const [tossCredentialSecretKey, setTossCredentialSecretKey] = useState("");
   const [tossCredentialSecretConfirm, setTossCredentialSecretConfirm] = useState("");
   const [tossCredentialBusy, setTossCredentialBusy] = useState(false);
-  const [tossCredentialMessage, setTossCredentialMessage] = useState("토스쇼핑 Access Token은 Ncloud에서 자동 갱신합니다.");
+  const [tossCredentialMessage, setTossCredentialMessage] = useState("토스쇼핑 Access Token은 운영 서버에서 자동 갱신합니다.");
   const [tossCredentialStatus, setTossCredentialStatus] = useState<Record<string, unknown> | null>(null);
   const [adminplusAccounts, setAdminplusAccounts] = useState<AdminPlusAccountStatusRow[]>([]);
   const [adminplusAccountId, setAdminplusAccountId] = useState("");
@@ -7864,7 +7901,7 @@ function App() {
   const [adminplusClientSecretConfirm, setAdminplusClientSecretConfirm] = useState("");
   const [adminplusAccountEnabled, setAdminplusAccountEnabled] = useState(true);
   const [adminplusCredentialBusy, setAdminplusCredentialBusy] = useState(false);
-  const [adminplusCredentialMessage, setAdminplusCredentialMessage] = useState("협력사별 Client ID/Secret은 Ncloud 보안 저장소에만 보관합니다.");
+  const [adminplusCredentialMessage, setAdminplusCredentialMessage] = useState("협력사별 Client ID/Secret은 운영 서버 보안 저장소에만 보관합니다.");
   const [mappings, setMappings] = useState<MappingRow[]>(DEFAULT_MAPPINGS);
   const [manualMappingOpen, setManualMappingOpen] = useState(false);
   const [manualMappingDraft, setManualMappingDraft] = useState({
@@ -8689,7 +8726,7 @@ function App() {
       ["쿠팡/토스 송장 등록", readyInvoiceRows.length ? "준비" : "대기", `송장등록 준비 ${readyInvoiceRows.length}건 / 채널양식 ${enabledShipmentTemplates}개`],
       ["쿠폰 23:50 취소", couponCancelRows ? "준비" : "대기", `${schedules.couponCancel.time} / 실행대상 ${couponCancelRows}건 / 중복 ${couponExecutionDuplicateRows.length}건`],
       ["쿠폰 23:52 발행", couponApplyRows ? "준비" : "대기", `${schedules.couponApply.time} / 실행대상 ${couponApplyRows}건 / 차단 ${couponExecutionBlockedRows.length}건`],
-      ["스케줄러", schedules.couponCancel.enabled || schedules.couponApply.enabled || schedules.storageCleanup.enabled || adminplusAutomation.enabled ? "사용" : "수동", "Ncloud 단일 스케줄러: 발주·가격확인·송장·쿠폰·저장소 정리"],
+      ["스케줄러", schedules.couponCancel.enabled || schedules.couponApply.enabled || schedules.storageCleanup.enabled || adminplusAutomation.enabled ? "사용" : "수동", "운영 서버 단일 스케줄러: 발주·가격확인·송장·쿠폰·저장소 정리"],
       ["서버 용량 점검·정리", schedules.storageCleanup.enabled ? "자동+수동" : "수동", `${schedules.storageCleanup.time} / 점검·정리 수동 버튼 있음`],
     ];
   }, [
@@ -8733,7 +8770,7 @@ function App() {
     }
     // V179: Worker는 임시 trycloudflare 환경변수와 IP 리터럴을 피하고 sslip.io DNS 호스트를 사용합니다.
     // 모바일/PC 화면은 기본적으로 Cloudflare Worker를 호출하고,
-    // Worker가 Ncloud DNS 호스트(101.79.27.234.sslip.io:8080)로 서버 측 프록시합니다.
+    // 운영 API 호스트는 Worker의 서버 설정을 따릅니다.
     // 별도 임시 Tunnel 주소는 운영자가 명시한 경우에만 보조 경로로 사용합니다.
     return uniqueApiBases([
       browserOverride,
@@ -13009,7 +13046,7 @@ function App() {
   function restoreDefaultApiEndpointSettings() {
     if (!window.confirm("쿠팡·토스 API 경로를 프로그램 기본값으로 되돌릴까요? API 키와 판매자ID는 변경하지 않습니다.")) return;
     setApiEndpointSettings({ ...DEFAULT_API_ENDPOINT_SETTINGS, savedAt: new Date().toISOString() });
-    setSettingsMessage("API 경로를 기본값으로 복원했습니다. 서버 저장을 눌러야 Ncloud 자동운영에도 적용됩니다.");
+    setSettingsMessage("API 경로를 기본값으로 복원했습니다. 서버 저장을 눌러야 운영 서버 자동운영에도 적용됩니다.");
   }
 
   async function diagnoseConfiguredCoupangApi() {
@@ -13028,7 +13065,7 @@ function App() {
       });
       const status = toNumber(result.summary?.status, 0);
       const messageText = status === 200 || result.ok
-        ? `API 경로 진단 성공: 쿠팡 주문조회 HTTP ${status || 200}. 현재 화면 경로가 Ncloud 요청에 적용됩니다.`
+        ? `API 경로 진단 성공: 쿠팡 주문조회 HTTP ${status || 200}. 현재 화면 경로가 운영 서버 요청에 적용됩니다.`
         : result.message || "API 경로 진단 결과를 확인하세요.";
       setSettingsMessage(messageText);
       setMessage(messageText);
@@ -13040,7 +13077,7 @@ function App() {
   function coupangCredentialPayload() {
     const token = credentialAdminToken.trim();
     const secretKey = credentialSecretKey.trim();
-    if (!token) throw new Error("Ncloud 관리 토큰을 입력하세요.");
+    if (!token) throw new Error("운영 서버 관리 토큰을 입력하세요.");
     if (!secretKey) throw new Error("새 Secret Key를 입력하세요.");
     if (secretKey !== credentialSecretConfirm.trim()) throw new Error("새 Secret Key와 확인값이 일치하지 않습니다.");
     return {
@@ -13072,10 +13109,10 @@ function App() {
     if (credentialBusy) return;
     try {
       const { token, payload } = coupangCredentialPayload();
-      const confirmed = window.confirm("새 쿠팡 인증키를 연결 테스트한 뒤 Ncloud 운영 설정에 저장하고 즉시 적용할까요? 실패하면 기존 키를 유지합니다.");
+      const confirmed = window.confirm("새 쿠팡 인증키를 연결 테스트한 뒤 운영 서버 설정에 저장하고 즉시 적용할까요? 실패하면 기존 키를 유지합니다.");
       if (!confirmed) return;
       setCredentialBusy(true);
-      setCredentialMessage("새 인증키를 검증하고 Ncloud에 적용하고 있습니다.");
+      setCredentialMessage("새 인증키를 검증하고 운영 서버에 적용하고 있습니다.");
       const result = await callApi("/api/admin/coupang-credentials/apply", payload, { authorizationToken: token, secureWorkerOnly: true });
       setCredentialSecretKey("");
       setCredentialSecretConfirm("");
@@ -13094,7 +13131,7 @@ function App() {
 
   function requiredCredentialAdminToken() {
     const token = credentialAdminToken.trim();
-    if (!token) throw new Error("Ncloud 관리 토큰을 입력하세요.");
+    if (!token) throw new Error("운영 서버 관리 토큰을 입력하세요.");
     return token;
   }
 
@@ -13156,7 +13193,7 @@ function App() {
     if (tossCredentialBusy) return;
     try {
       const { token, payload } = tossCredentialPayload();
-      if (!window.confirm("새 토스쇼핑 Access/Secret Key를 테스트한 뒤 Ncloud에 저장하고 즉시 적용할까요?")) return;
+      if (!window.confirm("새 토스쇼핑 Access/Secret Key를 테스트한 뒤 운영 서버에 저장하고 즉시 적용할까요?")) return;
       setTossCredentialBusy(true);
       const result = await callApi("/api/admin/toss-credentials/apply", payload, { authorizationToken: token, secureWorkerOnly: true });
       setTossCredentialAccessKey("");
@@ -13268,7 +13305,7 @@ function App() {
     if (adminplusCredentialBusy) return;
     try {
       const { token, payload } = adminPlusCredentialPayload();
-      if (!window.confirm(`${text(payload.label)} 계정 인증정보를 테스트한 뒤 Ncloud 보안 저장소에 저장할까요?`)) return;
+      if (!window.confirm(`${text(payload.label)} 계정 인증정보를 테스트한 뒤 운영 서버 보안 저장소에 저장할까요?`)) return;
       setAdminplusCredentialBusy(true);
       const result = await callApi("/api/admin/adminplus-credentials/apply", payload, { authorizationToken: token, secureWorkerOnly: true });
       setAdminplusCredentialMessage(`${result.message || "어드민플러스 계정 저장 완료"}${result.expiresAt ? ` · 토큰 만료예정 ${formatCredentialExpiry(result.expiresAt)}` : ""}`);
@@ -13945,7 +13982,7 @@ function App() {
         const {account,offset}=allowed[index];
         const partKey=JSON.stringify([searchCacheKey,account.id,account.vendorName]);
         const hit=goodCatalogParts.current.get(partKey);
-        if(hit&&Date.now()-hit.at<300000)return hit.result;
+        if(!forceFresh&&hit&&Date.now()-hit.at<300000)return hit.result;
         const response=await callApi("/api/integrations/adminplus/catalog/search",{
           query,limit:100,activeUnlimitedOnly:adminplusGlobalSearchActiveUnlimitedOnly,
           accountOffset:offset,accountLimit:1
@@ -15198,9 +15235,9 @@ function App() {
     const requiredDiagnosticRevision = "v238-ncloud-revision-guard-diagnostic-20260811";
     if (matchRevision !== requiredMatchRevision && diagnosticRevision !== requiredDiagnosticRevision) {
       throw new Error(
-        `Ncloud 매칭 서버가 구버전입니다. 현재 matchValidationRevision=${matchRevision || "없음"}, ` +
+        `매칭 서버가 구버전입니다. 현재 matchValidationRevision=${matchRevision || "없음"}, ` +
         `matchDiagnosticRevision=${diagnosticRevision || "없음"}. ` +
-        `Ncloud V229 이상을 먼저 배포한 뒤 다시 수정 확정하세요.`
+        `운영 서버 V229 이상을 먼저 배포한 뒤 다시 수정 확정하세요.`
       );
     }
     return { matchRevision, diagnosticRevision };
@@ -15273,7 +15310,7 @@ function App() {
           throw new Error(
             genericValidation
               ? `AdminPlus validation failed · 요청 상품 ${requestedProduct} · 옵션 ${requestedOption} · 수량 ${requestedQty}. ` +
-                `Ncloud 매칭 진단 리비전은 정상이나 AdminPlus가 상세 필드를 반환하지 않았습니다. API 상품검색에서 실제 옵션을 선택해 다시 확정하세요.`
+                `운영 서버 매칭 진단 리비전은 정상이나 AdminPlus가 상세 필드를 반환하지 않았습니다. API 상품검색에서 실제 옵션을 선택해 다시 확정하세요.`
               : (message || `AdminPlus 매칭 재적용 검증 실패 · 상품 ${requestedProduct} · 옵션 ${requestedOption} · 수량 ${requestedQty}`)
           );
         }
@@ -15282,7 +15319,7 @@ function App() {
         const verifiedProducts = Array.isArray(verifiedMatch.products) ? verifiedMatch.products : [];
         const verifiedProduct = verifiedProducts.length === 1 ? verifiedProducts[0] : undefined;
         const resolvedOptionCode = cleanId(applyResult.summary?.resolvedOptionCode) || cleanId(verifiedProduct?.option_code);
-        // Ncloud가 POST 후 실제 AdminPlus 재조회까지 검증해 반환한 resolved optionCode를 최종 확정값으로 사용합니다.
+        // 운영 서버가 POST 후 실제 AdminPlus 재조회까지 검증해 반환한 resolved optionCode를 최종 확정값으로 사용합니다.
         // 상품목록 API가 옵션목록을 제공하지 않아 UI에서 optionCode를 미리 알 수 없었던 경우에도
         // 실제 AdminPlus 옵션코드(예: 1484)를 서버 확정링크에 보존합니다.
         if (!effectiveOptionCode && resolvedOptionCode) effectiveOptionCode = resolvedOptionCode;
@@ -15954,7 +15991,7 @@ function App() {
       }
     } catch (error) {
       if (kind === "purchase-execute" || kind === "shipment-sync") {
-        // 실행 POST가 524/연결종료를 반환해도 Ncloud 작업과 서버 저장은
+        // 실행 POST가 524/연결종료를 반환해도 운영 서버 작업과 서버 저장은
         // 계속 완료될 수 있습니다. 같은 실행을 재전송하지 않고 서버 확정이력만 재조회합니다.
         try {
           await new Promise((resolve) => window.setTimeout(resolve, 2500));
@@ -18303,7 +18340,7 @@ ${summaryRows.join("\n")}
           <p className="credential-message">{adminplusCatalogMessage}</p>
           {adminplusCatalogMessage.includes("추천 매핑 확정 실패") && (
             <p className="muted">
-              수정 확정 실패 시 먼저 <strong>Ncloud 매칭 서버 리비전</strong>을 확인합니다. 구버전이면 Ncloud V229 이상을 배포해야 하며,
+              수정 확정 실패 시 먼저 <strong>매칭 서버 리비전</strong>을 확인합니다. 구버전이면 운영 서버 V229 이상을 배포해야 하며,
               리비전이 정상인데 validation 오류가 나면 아래 <strong>AdminPlus 상품 검색</strong>에서 상품과 실제 옵션을 직접 선택한 뒤 다시 확정하세요.
             </p>
           )}
@@ -18511,7 +18548,7 @@ ${summaryRows.join("\n")}
             </div> : null;
           })() : null}
           {!adminplusReplacementTargetLinkId&&!adminplusEnrollmentTargetMappingId?
-          <ShopPrices refs={(mappings===DEFAULT_MAPPINGS?[]:mappings).map(mapping=>{const account=adminplusAccounts.find(a=>a.id===adminPlusRuleForVendor(mapping.vendorName)?.accountId);const link=account?confirmedAdminPlusLinkForMapping(adminplusProductLinks,mapping,account):undefined;return {vendor:link?.vendorName||mapping.vendorName,code:link?.productCode||mapping.vendorCode,optionCode:link?.optionCode||"",accountId:link?.accountId||"",channel:mapping.channel,optionId:mapping.optionId,apiManaged:!!(link?.accountId||adminPlusRuleForVendor(mapping.vendorName)?.accountId)}})} onMappings={()=>openMappingWorkspace("mapping")} stopApi={()=>catalogStop.current?.abort()} w={supplierWatch} query={adminplusGlobalSearchQuery} apiRows={adminplusGlobalSearchRows} apiBusy={adminplusGlobalSearchBusy} apiMessage={adminplusGlobalSearchMessage} only={adminplusGlobalSearchActiveUnlimitedOnly} setOnly={setAdminplusGlobalSearchActiveUnlimitedOnly} change={setAdminplusGlobalSearchQuery} search={(key,force)=>void searchAllAdminPlusProducts(key,force)} reset={()=>{setAdminplusGlobalSearchQuery("");setAdminplusGlobalSearchRows([]);setAdminplusGlobalSearchMessage("")}}/>:
+          <ShopPrices refs={(mappings===DEFAULT_MAPPINGS?[]:mappings).map(mapping=>{const account=adminplusAccounts.find(a=>a.id===adminPlusRuleForVendor(mapping.vendorName)?.accountId);const link=account?confirmedAdminPlusLinkForMapping(adminplusProductLinks,mapping,account):undefined;return {vendor:link?.vendorName||mapping.vendorName,code:link?.productCode||mapping.vendorCode,optionCode:link?.optionCode||"",accountId:link?.accountId||"",channel:mapping.channel,optionId:mapping.optionId,apiManaged:!!(link?.accountId||adminPlusRuleForVendor(mapping.vendorName)?.accountId)}})} openFiles={()=>openMappingWorkspace("fileCatalog")} onMappings={()=>openMappingWorkspace("mapping")} stopApi={()=>catalogStop.current?.abort()} w={supplierWatch} query={adminplusGlobalSearchQuery} apiRows={adminplusGlobalSearchRows} apiBusy={adminplusGlobalSearchBusy} apiMessage={adminplusGlobalSearchMessage} only={adminplusGlobalSearchActiveUnlimitedOnly} setOnly={setAdminplusGlobalSearchActiveUnlimitedOnly} change={setAdminplusGlobalSearchQuery} search={(key,force)=>void searchAllAdminPlusProducts(key,force)} reset={()=>{setAdminplusGlobalSearchQuery("");setAdminplusGlobalSearchRows([]);setAdminplusGlobalSearchMessage("")}}/>:
           <>
           <div className="filter-box api-filter-box adminplus-global-catalog-search">
             <label>
@@ -19825,24 +19862,24 @@ ${summaryRows.join("\n")}
           <section className="credential-management-card credential-admin-token-card">
             <div className="panel-head compact-panel-head">
               <div>
-                <h2>Ncloud 보안 인증관리</h2>
+                <h2>iwinv · 인증 관리</h2>
                 <p>쿠팡·토스쇼핑·어드민플러스 키를 바꿀 때만 사용하는 공통 관리 토큰입니다.</p>
               </div>
             </div>
             <div className="credential-grid credential-grid-single">
               <label>
-                Ncloud 관리 토큰
+                운영 서버 관리 토큰
                 <input type="password" autoComplete="off" value={credentialAdminToken} onChange={(event) => setCredentialAdminToken(event.target.value)} placeholder="서버의 B2B_CREDENTIAL_ADMIN_TOKEN.txt 값" />
               </label>
             </div>
-            <p className="muted">Ncloud 관리 토큰은 쿠팡/Toss/AdminPlus 인증키를 추가·수정·삭제할 때만 사용합니다. 일상 운영의 계정목록·권한확인·발주·결제·송장 자동화에는 다시 입력할 필요가 없습니다.</p>
+            <p className="muted">운영 서버 관리 토큰은 쿠팡/Toss/AdminPlus 인증키를 추가·수정·삭제할 때만 사용합니다. 일상 운영의 계정목록·권한확인·발주·결제·송장 자동화에는 다시 입력할 필요가 없습니다.</p>
           </section>
 
           <section className="credential-management-card">
             <div className="panel-head compact-panel-head">
               <div>
                 <h2>쿠팡 API 인증키 교체</h2>
-                <p>키 재발급 시 새 Secret Key를 입력해 연결 테스트 후 Ncloud에 즉시 적용합니다.</p>
+                <p>키 재발급 시 새 Secret Key를 입력해 연결 테스트 후 운영 서버에 즉시 적용합니다.</p>
               </div>
             </div>
             <div className="credential-grid credential-grid-two">
@@ -19873,14 +19910,14 @@ ${summaryRows.join("\n")}
               <button type="button" className="btn-save" disabled={credentialBusy} onClick={applyCoupangCredentialDraft}>저장하고 즉시 적용</button>
             </div>
             <p className="credential-message" aria-live="polite">{credentialMessage}</p>
-            <p className="muted">Secret Key는 브라우저 저장소에 보관하지 않으며, Cloudflare에서 Ncloud로 전달할 때도 암호화됩니다.</p>
+            <p className="muted">Secret Key는 브라우저 저장소에 보관하지 않으며, Cloudflare에서 운영 서버로 전달할 때도 암호화됩니다.</p>
           </section>
 
           <section className="credential-management-card">
             <div className="panel-head compact-panel-head">
               <div>
                 <h2>토스쇼핑 API 인증키·토큰 관리</h2>
-                <p>Access Token은 expires_in 기준으로 Ncloud가 자동 갱신합니다. 토스쇼핑 공식 문서에는 Access/Secret Key 자체의 고정 만료기간은 명시되지 않아, 키를 재발급·교체한 경우에만 여기서 변경합니다.</p>
+                <p>Access Token은 expires_in 기준으로 운영 서버가 자동 갱신합니다. 토스쇼핑 공식 문서에는 Access/Secret Key 자체의 고정 만료기간은 명시되지 않아, 키를 재발급·교체한 경우에만 여기서 변경합니다.</p>
               </div>
             </div>
             <div className="actions credential-actions">
@@ -19910,7 +19947,7 @@ ${summaryRows.join("\n")}
               <button type="button" className="btn-save" disabled={tossCredentialBusy} onClick={applyTossCredentialDraft}>저장하고 즉시 적용</button>
             </div>
             <p className="credential-message" aria-live="polite">{tossCredentialMessage}</p>
-            <p className="muted">Access Token은 Ncloud 메모리에서 캐시하고 만료 5분 전 또는 HTTP 401 감지 시 자동으로 다시 발급합니다.</p>
+            <p className="muted">Access Token은 운영 서버 메모리에서 캐시하고 만료 5분 전 또는 HTTP 401 감지 시 자동으로 다시 발급합니다.</p>
           </section>
 
           <section className="credential-management-card adminplus-credential-card">
@@ -20002,7 +20039,7 @@ ${summaryRows.join("\n")}
               <button type="button" className="btn-save" disabled={adminplusCredentialBusy} onClick={applyAdminPlusCredentialDraft}>계정 저장·즉시 적용</button>
             </div>
             <p className="credential-message" aria-live="polite">{adminplusCredentialMessage}</p>
-            <p className="muted">어드민플러스 Access Token은 30일 유효기간을 기준으로 Ncloud에서 자동 재사용·갱신합니다. Client ID/Secret이 바뀐 경우 이 화면에서 교체하세요. 단, AdminPlus가 401 access token expired로 계약 만료를 알리는 경우에는 AdminPlus에서 계약을 먼저 갱신해야 합니다.</p>
+            <p className="muted">어드민플러스 Access Token은 30일 유효기간을 기준으로 운영 서버에서 자동 재사용·갱신합니다. Client ID/Secret이 바뀐 경우 이 화면에서 교체하세요. 단, AdminPlus가 401 access token expired로 계약 만료를 알리는 경우에는 AdminPlus에서 계약을 먼저 갱신해야 합니다.</p>
           </section>
 
           <AdvancedDetails title="서버 저장·백업·연결 점검">
@@ -20112,7 +20149,7 @@ function ApiEndpointSettingsPanel({
       <h2>API 경로 관리</h2>
       <p className="muted">API 버전이나 경로만 바뀐 경우 여기를 수정하면 코드와 API 키를 다시 바꾸지 않아도 됩니다. <code>{`{vendorId}`}</code>, <code>{`{couponId}`}</code>, <code>{`{requestedId}`}</code>, <code>{`{vendorItemId}`}</code>는 실제 값으로 자동 치환되므로 삭제하지 마세요.</p>
       <section className={issues.length ? "warning-box compact-notice" : "notice compact-notice"}>
-        {issues.length ? `경로 확인필요: ${issues.join(" / ")}` : "경로 형식 정상 · 서버 저장 후 Ncloud 수동호출과 자동 스케줄러에 함께 적용됩니다."}
+        {issues.length ? `경로 확인필요: ${issues.join(" / ")}` : "경로 형식 정상 · 서버 저장 후 운영 서버 수동호출과 자동 스케줄러에 함께 적용됩니다."}
       </section>
       <div className="table-wrap data-table-wrap">
         <table>
@@ -20131,7 +20168,7 @@ function ApiEndpointSettingsPanel({
       <div className="actions">
         <button type="button" className="secondary" onClick={restoreDefaults}>기본 경로 복원</button>
         <button type="button" className="btn-save" disabled={Boolean(issues.length)} onClick={saveToBrowser}>브라우저 저장</button>
-        <button type="button" className="btn-save" disabled={Boolean(issues.length)} onClick={() => void saveToServer()}>Ncloud 자동운영용 서버 저장</button>
+        <button type="button" className="btn-save" disabled={Boolean(issues.length)} onClick={() => void saveToServer()}>자동운영 설정 저장</button>
         <button type="button" className="btn-api" disabled={Boolean(issues.length)} onClick={() => void diagnoseCoupang()}>쿠팡 주문 API 진단</button>
       </div>
       {message && <p className="muted">{message}</p>}
