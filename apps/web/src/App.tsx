@@ -7,10 +7,11 @@ import {
 } from "./utils/csv";
 import { createXlsxBlob, readSpreadsheetRows } from "./utils/spreadsheet";
 import { joinAddressParts } from "./utils/address";
+const FileOperationsWorkspace = React.lazy(() => import("./components/FileOperationsWorkspace"));
 
 type Channel = "쿠팡" | "토스";
 type MenuKey = "업무비서" | "도매처" | "간편운영" | "매핑관리" | "쿠폰관리" | "스케줄러" | "운영설정";
-type MappingWorkspaceView = "mapping" | "adminplus" | "catalogSearch" | "forms" | "purchase";
+type MappingWorkspaceView = "mapping" | "adminplus" | "catalogSearch" | "forms" | "purchase" | "fileCatalog";
 type MatchStatus = "매칭완료" | "미매핑";
 type InvoiceStatus = "등록준비" | "확인필요" | "송장입력완료(업로드제외)";
 type ScheduleKey =
@@ -2186,6 +2187,7 @@ const taskMenu: {page:MenuKey; view?:MappingWorkspaceView; name:string; icon:str
  {page:"간편운영",name:"오늘 운영",icon:"M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z"},
  {page:"업무비서",name:"업무비서",icon:"M3 4h18v13H9l-6 4z M7 9h10 M7 13h6"},
  {page:"매핑관리",view:"catalogSearch",name:"상품 검색",group:"상품 연결",icon:"M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0 M16 16l6 6"},
+ {page:"매핑관리",view:"fileCatalog",name:"상품목록·일괄엑셀",icon:"M3 3h18v18H3z M3 9h18 M3 15h18 M10 9v12"},
  {page:"매핑관리",view:"mapping",name:"엑셀 매핑",icon:"M3 3h18v18H3z M3 9h18 M3 15h18 M10 9v12"},
  {page:"매핑관리",view:"adminplus",name:"매칭·가격 감시",icon:"M9 14l6-6 M8 9l-4 4a5 5 0 0 0 7 7l4-4 M16 15l4-4a5 5 0 0 0-7-7l-4 4"},
  {page:"매핑관리",view:"forms",name:"업체별 양식",group:"발주",icon:"M3 3h18v18H3z M3 9h18 M10 9v12"},
@@ -18004,6 +18006,19 @@ ${summaryRows.join("\n")}
         </>
       )}
 
+      {activeMenu === "매핑관리" && mappingWorkspaceView === "fileCatalog" && <React.Suspense fallback={<section className="panel">파일 작업 화면을 불러오고 있습니다.</section>}><FileOperationsWorkspace
+        vendors={vendorNames}
+        mappings={(mappings===DEFAULT_MAPPINGS?[]:mappings).map(mapping=>{
+          const account=adminplusAccounts.find(a=>a.id===adminPlusRuleForVendor(mapping.vendorName)?.accountId);
+          const link=account?confirmedAdminPlusLinkForMapping(adminplusProductLinks,mapping,account):undefined;
+          const sale=mapping.channel==="쿠팡"?currentCoupangOptionMasterRows.find(x=>x.optionId===mapping.optionId):tossOptionIdRows.find(x=>x.optionId===mapping.optionId);
+          return {id:mapping.id,channel:mapping.channel,optionId:mapping.optionId,vendor:link?.vendorName||mapping.vendorName,code:link?.productCode||mapping.vendorCode,optionCode:link?.optionCode||"",productName:link?[link.productName,link.optionName].filter(Boolean).join(" / "):mapping.vendorProductName,saleName:sale?[sale.productName,"optionName" in sale?sale.optionName:sale.itemName].filter(Boolean).join(" / "):"",baseQty:mapping.baseQty,baseline:mapping.cost,shipping:mapping.shippingFee,apiManaged:!!(link?.accountId||adminPlusRuleForVendor(mapping.vendorName)?.accountId)};
+        })}
+        currentOrders={orders.map(o=>({channel:o.channel,orderNo:o.orderNo,itemNo:o.orderProductId||"",optionId:o.optionId,status:o.orderStatus,qty:o.qty,productName:o.productName,receiver:o.receiverName,phone:o.receiverPhone,zip:o.zip,address:o.address,address2:"",memo:o.memo,carrier:o.courier||"",trackingNo:o.trackingNo||"",b2bOrderNo:"",shipmentBoxId:o.shipmentBoxId||""}))}
+        history={purchaseHistory}
+        openMappings={()=>openMappingWorkspace("mapping")}
+      /></React.Suspense>}
+
       {activeMenu === "매핑관리" && mappingWorkspaceView === "mapping" && (
         <section className="panel">
           <PanelHead
@@ -18468,6 +18483,7 @@ ${summaryRows.join("\n")}
 
       {activeMenu === "매핑관리" && mappingWorkspaceView === "catalogSearch" && (
         <section className="panel">
+          <div className="foTools"><button type="button" onClick={()=>openMappingWorkspace("fileCatalog")}>저장 상품목록 검색 · 매핑 대조 · 일괄엑셀</button><span className="muted">저장된 파일 검색은 도매사이트에 접속하지 않습니다.</span></div>
           <PanelHead
             title={adminplusReplacementTargetLinkId ? "AdminPlus 업체·상품 교체" : adminplusEnrollmentTargetMappingId ? "AdminPlus 미연결 상품 편입" : "상품 검색 · API 및 로그인 도매처"}
             desc={adminplusReplacementTargetLinkId ? "공급가 감시 행의 엑셀매핑은 유지하고, 연결된 모든 AdminPlus 계정에서 새 업체·상품만 찾아 교체합니다." : adminplusEnrollmentTargetMappingId ? "쿠팡/토스 옵션ID와 엑셀매핑은 그대로 유지하고, 연결된 모든 AdminPlus 계정에서 신규로 연결할 업체·상품을 선택합니다." : "통합 검색으로 API 업체와 최고집·몬딱제주·월억도전을 함께 조회합니다. 최고집과 월억도전은 각각 최대 6개 상품, 몬딱제주는 최대 10페이지입니다. 초록청년은 검색할 때마다 벤더 목록을 확인하고 최신 옵션을 조회합니다. 임시 탭은 선택하지 마세요."}
