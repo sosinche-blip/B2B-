@@ -8049,6 +8049,9 @@ function App() {
   const [adminplusSuggestionSearch, setAdminplusSuggestionSearch] = useState("");
   const [adminplusMatchSuggestions, setAdminplusMatchSuggestions] = useState<AdminPlusMatchSuggestion[]>([]);
   const [adminplusAutomationBusy, setAdminplusAutomationBusy] = useState(false);
+  const [manual510Busy,setManual510Busy]=useState(false);
+  const manual510Lock=useRef(false);
+  const [manual510Message,setManual510Message]=useState("");
   const [adminplusShipmentMarketKeys, setAdminplusShipmentMarketKeys] = useState<string[] | null>(null);
   const [showAdminPlusPaymentPermissionGuide, setShowAdminPlusPaymentPermissionGuide] = useState(false);
   const [adminplusAutomationMessage, setAdminplusAutomationMessage] = useState("어드민플러스 계정과 시간을 저장하면 주문등록·송장회수를 자동 실행할 수 있습니다.");
@@ -8829,12 +8832,32 @@ function App() {
     );
   }
 
+  // The existing Cloudflare settings route may be served separately from iwinv.
+  // Before an explicit settings save, protect server-confirmed manual sync records against stale tabs.
+  async function manual510ProtectSettings(payload:Record<string,unknown>) {
+    if(manual510Lock.current)throw Error("수동결제 동기화 중입니다. 완료 후 설정을 저장해 주세요.");
+    const incoming=payload.data as Record<string,unknown>|undefined;
+    if(String(payload.settingsKey)!==DEFAULT_SETTINGS_KEY||!incoming||!Array.isArray(incoming.adminplusPurchaseHistory))return payload;
+    const loaded=await callApi("/api/operation/settings/load?settingsKey="+encodeURIComponent(DEFAULT_SETTINGS_KEY));
+    const rows=loaded.data?.adminplusPurchaseHistory;
+    if(loaded.ok!==true||loaded.sessionKey!==DEFAULT_SETTINGS_KEY||!Array.isArray(rows))throw Error("기존 발주이력을 확인할 수 없어 설정 저장을 보류합니다.");
+    const saved=rows as unknown as Record<string,unknown>[];
+    const protectedRows=saved.filter(r=>r.manualPaymentVerifiedAt||r.manualSyncPreparingConfirmedAt);
+    if(!protectedRows.length)return payload;
+    const ids=new Set(protectedRows.map(r=>String(r.id||"")).filter(Boolean));
+    const history=(incoming.adminplusPurchaseHistory as Record<string,unknown>[]).filter(r=>!ids.has(String(r.id||"")));
+    const included=new Set(history.map(r=>String(r.id||"")));
+    for(const r of saved)if(r.id&&!ids.has(String(r.id))&&!included.has(String(r.id)))history.push(r);
+    return {...payload,data:{...incoming,adminplusPurchaseHistory:[...history,...protectedRows]}};
+  }
+
   async function callApi(
     path: string,
     payload?: Record<string, unknown>,
     requestOptions?: { authorizationToken?: string; secureWorkerOnly?: boolean; noGatewayReplay?: boolean; signal?:AbortSignal },
   ) {
     const env = (import.meta as unknown as { env?: Record<string, string> }).env || {};
+    if(path==="/api/operation/settings/save"&&payload)payload=await manual510ProtectSettings(payload);
     const secureWorkerBases = uniqueApiBases([env.VITE_WORKER_URL, DEFAULT_WORKER_API_BASE])
       .filter((base) => /^https:\/\//i.test(base));
     const bases = /^https?:\/\//i.test(path)
@@ -10127,6 +10150,21 @@ function App() {
     } finally {
       setAdminplusAutomationBusy(false);
     }
+  }
+
+  async function syncManual510(){
+    if(manual510Lock.current||adminplusAutomationBusy||apiOverviewBusy||invalidRange)return;
+    manual510Lock.current=true;setManual510Busy(true);setManual510Message("도매처 실제 결제 및 판매채널 상태 확인 중…");
+    try{
+      const result=await callApi("/api/integrations/adminplus/purchase/status",{manualPaymentSync:"v510",startDate:orderApiFilter.startDate,endDate:orderApiFilter.endDate},{noGatewayReplay:true});
+      if(result.mode!=="adminplus_manual_payment_sync_v510")throw new Error("서버 V5.10 미적용 또는 응답 불일치");
+      const summary=result.summary||{};
+      const errors=Array.isArray(summary.errors)?summary.errors as Record<string,unknown>[]:[];
+      const detail=errors.slice(0,5).map(r=>[r.channel,r.orderNo,r.reason].filter(Boolean).join(" / ")).join(" · ");
+      setManual510Message((result.message||"동기화 응답 확인 필요")+(detail?" | "+detail:"")+(Number(summary.remaining||0)>0?" · 날짜 범위를 좁혀 남은 주문을 확인하세요.":""));
+      await refreshOperationControl();
+    }catch(error){setManual510Message("동기화 확인 필요: "+String(error)+" · 자동 재실행 없음");}
+    finally{manual510Lock.current=false;setManual510Busy(false);}
   }
 
   async function refreshAdminPlusPurchaseHistoryForDashboard(note?: (ok:boolean)=>void) {
@@ -17828,7 +17866,8 @@ ${summaryRows.join("\n")}
   function renderOperationControlPanel() {
     return (
       <section className="panel operation-control-panel">
-        <div className="operation-control-head"><div><p className="eyebrow">Daily Operation Control</p><h2>주문 처리 현황</h2><p className="muted">도매처 미결제는 서버 저장 발주 이력 기준이며 마켓 결제완료에 포함될 수 있습니다.</p></div><div className="actions"><button type="button" className="btn-download" disabled={!complete} onClick={exportDailyOperationReport}>마감보고서 다운로드</button></div></div>
+        <div className="operation-control-head"><div><p className="eyebrow">Daily Operation Control</p><h2>주문 처리 현황</h2><p className="muted">도매처 미결제는 서버 저장 발주 이력 기준이며 마켓 결제완료에 포함될 수 있습니다.</p></div><div className="actions"><button type="button" className="btn-check" disabled={manual510Busy||adminplusAutomationBusy||apiOverviewBusy||invalidRange} onClick={()=>void syncManual510()}>{manual510Busy?"동기화 중":"수동결제 동기화"}</button><button type="button" className="btn-download" disabled={!complete} onClick={exportDailyOperationReport}>마감보고서 다운로드</button></div></div>
+        {manual510Message&&<p role="status" aria-live="polite">{manual510Message}</p>}
         <div className="operation-control-metrics operation-status-metrics">
           <button type="button" disabled={!ready} onClick={() => setOperationMetricDetail(operationMetricDetail === "payment" ? "" : "payment")}><span>결제완료</span><strong>{tally(operationStatusRows.payment.length,"payment")}</strong><small>마켓 결제완료</small></button>
           <button type="button" disabled={!ready} onClick={() => setOperationMetricDetail(operationMetricDetail === "collected" ? "" : "collected")}><span>도매처 미결제</span><strong>{missing("collected")?"조회 필요":tally(operationStatusRows.collected.length,"collected")}</strong><small>AdminPlus 저장 이력 기준</small></button>
