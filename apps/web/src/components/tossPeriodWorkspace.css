@@ -1,0 +1,21 @@
+.toss-period-workspace{margin-top:16px;padding:16px;min-width:0}
+.toss-period-workspace h2,.toss-period-workspace h3{margin:0 0 6px}
+.toss-period-workspace p{margin:8px 0}
+.toss-period-head,.toss-period-actions{display:flex;align-items:center;flex-wrap:wrap;gap:10px;justify-content:flex-start}
+.toss-period-head{justify-content:space-between}
+.toss-period-tag,.toss-period-state{display:inline-block;border-radius:6px;padding:4px 8px;background:#edf2f7;color:#30465d;font-size:.85rem;font-weight:650}
+.toss-period-tag,.toss-period-state.hold,.toss-period-state.expired{background:#fff2d4;color:#835414}
+.toss-period-state.review{background:#dff4eb;color:#156b4b}
+.toss-period-state.scheduled{background:#e7f0ff;color:#21519b}
+.toss-period-warning{background:#fff9eb;border:1px solid #ead6a4;border-radius:8px;padding:9px 12px;color:#624e26}
+.toss-period-actions{margin:12px 0}
+.toss-period-actions a{font-size:.9rem}
+.toss-period-actions a.btn-api{padding:8px 12px;text-decoration:none;border-radius:6px;background:#e4eefc;color:#174f9c;font-weight:650}
+.toss-period-file{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-weight:600;font-size:.9rem}
+.toss-period-file input{max-width:230px}
+.toss-period-summary,.toss-period-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin:12px 0}
+.toss-period-summary>div{background:#f5f7fa;padding:12px;border:1px solid #e2e7ec;border-radius:8px;display:grid;gap:5px}
+.toss-period-summary span{font-size:.82rem;color:#526578}.toss-period-summary strong{font-size:1.2rem;color:#173758}
+.toss-period-workspace td{vertical-align:top}.toss-period-workspace td small{display:block;font-size:.76rem;margin-top:4px;color:#607184;overflow-wrap:anywhere}
+.toss-period-workspace table{min-width:850px}.toss-period-workspace .table-wrap{overflow-x:auto}
+.toss-period-editor{border:1px solid #d5dfe8;border-radius:8px;padding:12px;margin-top:12px}.toss-period-editor textarea{width:100%;font-family:monospace;resize:vertical;box-sizing:border-box}.toss-period-fields label{display:grid;gap:5px}.toss-period-fields input{min-width:0;width:100%;box-sizing:border-box}

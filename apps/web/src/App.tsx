@@ -9,6 +9,7 @@ import { createXlsxBlob, readSpreadsheetRows } from "./utils/spreadsheet";
 import { joinAddressParts } from "./utils/address";
 const FileOperationsWorkspace = React.lazy(() => import("./components/FileOperationsWorkspace"));
 const UnifiedCatalogResults = React.lazy(() => import("./components/UnifiedCatalogResults"));
+const TossPeriodWorkspace = React.lazy(() => import("./components/TossPeriodWorkspace"));
 import type { MappingRef } from "./utils/unifiedCatalog";
 
 type Channel = "쿠팡" | "토스";
@@ -7876,6 +7877,7 @@ function rollingCouponStatusBucket(template: RollingCouponTemplate) {
 function App() {
   const supplierWatch=useSupplierWatch();
   const [activeMenu, setActiveMenu] = useState<MenuKey>("간편운영");
+  const [discountChannel, setDiscountChannel] = useState<Channel>("쿠팡");
   const [showOrderDetails, setShowOrderDetails] = useState(false);
   const [bigText,setBigText]=useState(()=>{try{return localStorage.getItem("so.ux.large")==="1"}catch{return false}});
   const [taskOpen,setTaskOpen]=useState(false);
@@ -19449,6 +19451,17 @@ ${summaryRows.join("\n")}
       )}
 
       {activeMenu === "쿠폰관리" && (
+        <section className="panel" aria-label="할인 관리 채널">
+          <div className="actions" role="group" aria-label="할인 관리 채널 선택">
+            <button type="button" className={discountChannel === "쿠팡" ? "btn-run" : "btn-check"} aria-pressed={discountChannel === "쿠팡"} onClick={() => setDiscountChannel("쿠팡")}>쿠팡 쿠폰</button>
+            <button type="button" className={discountChannel === "토스" ? "btn-run" : "btn-check"} aria-pressed={discountChannel === "토스"} onClick={() => setDiscountChannel("토스")}>토스 기간판매가</button>
+          </div>
+        </section>
+      )}
+      {activeMenu === "쿠폰관리" && discountChannel === "토스" && (
+        <section className="panel"><React.Suspense fallback={<p>토스 기간판매가 관리 불러오는 중</p>}><TossPeriodWorkspace /></React.Suspense></section>
+      )}
+      {activeMenu === "쿠폰관리" && discountChannel === "쿠팡" && (
         <section className="panel coupon-automation-panel simple-coupon-panel">
           <PanelHead
             title="쿠폰"
