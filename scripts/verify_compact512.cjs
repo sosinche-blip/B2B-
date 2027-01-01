@@ -26,18 +26,24 @@ const newStore=()=>{const map=new Map();return {getItem:k=>map.get(k)??null,setI
 check('local journal prevents regeneration, no write failure treated as success',()=>{const s=newStore();u.compactRemember(s,'test',['P1'],'purchase');assert.equal(u.compactReadJournal(s,'test').P1.kind,'purchase');assert.throws(()=>u.compactRemember(s,'test',['P1'],'purchase'));assert.throws(()=>u.compactRemember({getItem:()=>null,setItem:()=>{}},'x',['P2'],'purchase'));s.map.set('b2b.compact512.test','bad');assert.throws(()=>u.compactReadJournal(s,'test'));});
 const block=app.slice(app.indexOf('  async function compactGenerate512('),app.indexOf('  async function compactShipmentData512('));
 assert(block.startsWith('  async function compactGenerate512('));
-async function mockGenerate({failBlob=false,failAck=false,change=false,partial=false,existing=false}={}){
+async function mockGenerate({failBlob=false,failAck=false,change=false,partial=false,api=false,deny=false,extra=false,existing=false}={}){
   const events=[],files=[],messages=[],storage=newStore();
   const row={...cp,id:'mock',raw:{qty:'1'},receiverName:'Test',receiverPhone:'01000000000',zip:'00000',address:'Test Address',memo:'',orderStatus:'ACCEPT'};
   const mapping={vendorName:'최고집',vendorProductName:'Test',vendorCode:'ABC',baseQty:1,cost:1000};
   const purchase={vendorName:'최고집',purchaseQty:1};
-  const candidate={row,vendor:'최고집',reason:'',mapping,link,template,purchase};
+  const candidate={api514:api?'A':undefined,row,vendor:'최고집',reason:'',mapping,link,template,purchase};
   if(existing)u.compactRemember(storage,'test',['P'+u.compactMarketOrderKey(row)],'purchase');
-  const ctx={...u,compactLock512:{current:false},orderSelectionBusy:false,shipmentUploadBusy:false,adminplusAutomationBusy:false,window:{confirm:()=>true},settingsKey:'test',localStorage:storage,setCompactBusy512:()=>{},setCompactMessage512:x=>messages.push(x),setCompactRows512:()=>{},compactContext512:async()=>({}),compactReadOrders512:async mode=>mode==='invoice'?[{...row,orderStatus:'INSTRUCT'}]:partial?[row,{...row,id:'second',optionId:'00103'}]:[row],compactClassify512:()=>[change?{...candidate,mapping:{...mapping,baseQty:2}}:candidate],safeFileName:x=>x,purchaseRowsToTemplate:()=>[['fake']],createXlsxBlob:async()=>{events.push('generate');if(failBlob)throw Error('fake workbook failure');return {size:10};},setCompactFiles512:fn=>{const next=fn(files);files.splice(0,files.length,...next);},folderHandles:{},isLikelyMobileDevice:()=>true,saveBlobWithDownload:()=>events.push('download'),setPurchaseHistory:()=>{},setOrders:()=>{},mergePurchaseHistory:x=>x,makePurchaseHistoryRows:()=>[],upsertSelectedOrderRows:()=>({rows:[]}),markOrdersAsPreparing:()=>[],isPreparingStatus:(_c,s)=>s==='INSTRUCT',callApi:async(p,b,o)=>{assert.equal(p,'/api/integrations/orders/acknowledge-execute');assert(o.noGatewayReplay);events.push('ack');if(failAck)throw Error('mock lost reply');return {ok:true,externalApiExecuted:true,summary:{requested:1,succeeded:1}};}};
+  const ctx={...u,reserve514:async()=>{events.push('reserve');if(deny)throw Error('blocked')},compactLock512:{current:false},orderSelectionBusy:false,shipmentUploadBusy:false,adminplusAutomationBusy:false,window:{confirm:()=>true},settingsKey:'test',localStorage:storage,setCompactBusy512:()=>{},setCompactMessage512:x=>messages.push(x),setCompactRows512:()=>{},compactContext512:async()=>({}),compactReadOrders512:async mode=>mode==='invoice'?[{...row,orderStatus:'INSTRUCT'}]:extra?[row,{...row,orderNo:"9922",shipmentBoxId:"9933"}]:partial?[row,{...row,id:'second',optionId:'00103'}]:[row],compactClassify512:()=>extra?[candidate,{...candidate,row:{...row,orderNo:"9922",shipmentBoxId:"9933"}}]:[change?{...candidate,mapping:{...mapping,baseQty:2}}:candidate],safeFileName:x=>x,purchaseRowsToTemplate:()=>[['fake']],createXlsxBlob:async()=>{events.push('generate');if(failBlob)throw Error('fake workbook failure');return {size:10};},setCompactFiles512:fn=>{const next=fn(files);files.splice(0,files.length,...next);},folderHandles:{},isLikelyMobileDevice:()=>true,saveBlobWithDownload:()=>events.push('download'),setPurchaseHistory:()=>{},setOrders:()=>{},mergePurchaseHistory:x=>x,makePurchaseHistoryRows:()=>[],upsertSelectedOrderRows:()=>({rows:[]}),markOrdersAsPreparing:()=>[],isPreparingStatus:(_c,s)=>s==='INSTRUCT',callApi:async(p,b,o)=>{assert.equal(p,'/api/integrations/orders/acknowledge-execute');assert(o.noGatewayReplay);events.push('ack');if(failAck)throw Error('mock lost reply');return {ok:true,externalApiExecuted:true,summary:{requested:1,succeeded:1}};}};
   const run=evaluate(block+'\nmodule.exports=compactGenerate512;',ctx);await run('최고집',[candidate]);return {events,files,messages,storage};
 }
 (async()=>{
-  const ok=await mockGenerate();check('mock file first, direct download then one acknowledge, actual reread verified',()=>{assert.deepEqual(ok.events,['generate','download','ack']);assert.match(ok.files[0].status,/상품준비중 확인/);});
+  
+  const apiOk=await mockGenerate({api:true}),denied=await mockGenerate({api:true,deny:true}),broken=await mockGenerate({api:true,failBlob:true});
+  check('manual API reserve before download and ack, failed reserve or workbook blocks both',()=>{
+    assert.deepEqual(apiOk.events,['generate','reserve','download','ack']);
+    assert.deepEqual(denied.events,['generate','reserve']);assert.deepEqual(broken.events,['generate']);
+  });
+  const subset=await mockGenerate({extra:true});check('selected subset only on fresh query',()=>{assert.equal(subset.files[0].count,1);assert.deepEqual(subset.events,['generate','download','ack'])});const ok=await mockGenerate();check('mock file first, direct download then one acknowledge, actual reread verified',()=>{assert.deepEqual(ok.events,['generate','download','ack']);assert.match(ok.files[0].status,/상품준비중 확인/);});
   const blob=await mockGenerate({failBlob:true});check('workbook failure never acknowledges',()=>assert.deepEqual(blob.events,['generate']));
   const changed=await mockGenerate({change:true});check('fresh changed mapping never generates',()=>assert.deepEqual(changed.events,[]));
   const partial=await mockGenerate({partial:true});check('mixed shipment never generates partial file',()=>assert.deepEqual(partial.events,[]));
@@ -48,6 +54,12 @@ async function mockGenerate({failBlob=false,failAck=false,change=false,partial=f
   const context={maps:[map],accounts:[{vendorName:'마루채움'}],rules:[],links:[link],templates:[template],apiLinks:[],apiHistory:[],history:[]};
   const classifier=evaluate(app.slice(app.indexOf('  function compactClassify512('),app.indexOf('  async function compactLoad512('))+'\nmodule.exports=compactClassify512;', {...u,localStorage:newStore(),settingsKey:'test',isMappingComplete:m=>Boolean(m),isPaymentStatus:(_c,s)=>s==='ACCEPT',isPreparingStatus:(_c,s)=>s==='INSTRUCT',orderTrackingText:r=>r.trackingNo||'',orderCourierText:r=>r.courier||'',buildPurchaseRows:()=>[{vendorName:'최고집'}],validatePurchasePreflight:()=>[]});
   check('actual classifier allows exact manual order only',()=>{assert.equal(classifier([order],context,'purchase')[0].reason,'');assert(classifier([order],{...context,accounts:[{vendorName:'최고집'}]},'purchase')[0].reason);assert(classifier([order],{...context,history:[{orderNo:order.orderNo}]},'purchase')[0].reason);assert(classifier([{...order,orderStatus:'INSTRUCT'}],context,'purchase')[0].reason);assert(classifier([order,{...order,id:'other',optionId:'551'}],context,'purchase')[0].reason);});
+
+  check('API route needs exactly one enabled account and a dedicated template',()=>{
+    const account={id:'A',enabled:true,vendorName:'최고집'};
+    const run=(accounts,templates=[template])=>classifier([order],{...context,accounts,templates},'purchase')[0];
+    assert.equal(run([account]).api514,'A');assert(run([account],[]).reason);assert(run([account,account]).reason);assert(run([{...account,enabled:false}]).reason);
+  });
   const prep={...order,orderStatus:'INSTRUCT'};
   check('invoice classifier blocks API history, existing tracking, and changed supplier',()=>{assert.equal(classifier([prep],context,'invoice')[0].reason,'');assert(classifier([prep],{...context,apiHistory:[{channel:'쿠팡',orderNo:order.orderNo}]},'invoice')[0].reason);assert(classifier([{...prep,trackingNo:'1234567890'}],context,'invoice')[0].reason);assert(classifier([prep],{...context,history:[{channel:'쿠팡',orderNo:order.orderNo,vendorName:'other'}]},'invoice')[0].reason);});
   const invoice={vendorName:'최고집',channel:'쿠팡',orderNo:order.orderNo,receiverName:'Test',courier:'CJ대한통운',trackingNo:'123456789012',sourceFile:'fake.xlsx'};
@@ -55,9 +67,30 @@ async function mockGenerate({failBlob=false,failAck=false,change=false,partial=f
   const mockInvoice=async records=>evaluate(invoiceBlock+'\nmodule.exports=compactShipmentData512;', {...u,compactContext512:async()=>context,compactReadOrders512:async()=>[prep],compactClassify512:classifier,temporaryVendorInvoiceRecords:records,matchInvoices:()=>[{id:'inv-preview-abc',channel:'쿠팡',orderNo:order.orderNo,status:'확인필요'}],buildPurchaseRows:()=>[],normalizeName:s=>s})().then(x=>x.readyRows.length);
   const goodInvoice=await mockInvoice([invoice]),wrongNo=await mockInvoice([{...invoice,orderNo:'123'}]),wrongVendor=await mockInvoice([{...invoice,vendorName:'다른업체'}]),wrongName=await mockInvoice([{...invoice,receiverName:'Wrong'}]),duplicates=await mockInvoice([invoice,invoice]);
   check('actual compact invoice matching needs exact order, vendor, receiver and unique record',()=>assert.deepEqual([goodInvoice,wrongNo,wrongVendor,wrongName,duplicates],[1,0,0,0,0]));
-  check('legacy desktop path preserved and compact invoice no gateway replay',()=>{assert(app.includes('includeAdminPlusLinkedForManual: true'));assert(app.includes('if(preview.compact512)return compactFinalizeShipment512(preview)'));assert(app.includes('source:"browser_compact512"},{noGatewayReplay:true}'));assert(app.includes('!compactMode512 && ('));});
+  check('legacy desktop path preserved and compact invoice no gateway replay',()=>{assert(app.includes('includeAdminPlusLinkedForManual: false'));assert(app.includes('if(preview.compact512)return compactFinalizeShipment512(preview)'));assert(app.includes('source:"browser_compact512"},{noGatewayReplay:true}'));assert(app.includes('!compactMode512 && ('));});
   const renderPart=app.slice(app.indexOf('  function renderCompact512(){'),app.indexOf('  function renderOrderSelectionPanel()'));
-  const render=evaluate(renderPart+'\nmodule.exports=renderCompact512;', {compactRows512:[],compactFiles512:[],compactBusy512:false,shipmentUploadBusy:false,orderSelectionBusy:false,adminplusAutomationBusy:false,manual510Busy:false,invalidRange:false,compactMessage512:'',manual510Message:'',orderApiFilter:{startDate:'2026-12-31',endDate:'2026-12-31'},isLikelyMobileDevice:()=>true,folderApiSupported:()=>false,groupBy:()=>({}),temporaryVendorInvoiceRecords:[],renderTemporaryShipmentPanel:()=>null,handleVendorShipmentFilesToPurchase:()=>{},syncManual510:()=>{}});
+  const view513=(options={})=>evaluate(renderPart+'\nmodule.exports=renderCompact512;', {showApi514:false,picked513:[],collected513:[],invoiceInput513:{current:null},temporaryVendorShipmentFiles:[],shipmentUploadPreview:null,shipmentPreviewMessage:"",compactRows512:[],compactFiles512:[],compactBusy512:false,shipmentUploadBusy:false,orderSelectionBusy:false,adminplusAutomationBusy:false,manual510Busy:false,invalidRange:false,compactMessage512:'',manual510Message:'',orderApiFilter:{startDate:'2026-12-31',endDate:'2026-12-31'},isLikelyMobileDevice:()=>true,folderApiSupported:()=>false,groupBy:()=>({}),temporaryVendorInvoiceRecords:[],renderTemporaryShipmentPanel:()=>null,handleVendorShipmentFilesToPurchase:()=>{},syncManual510:()=>{},...options});const render=view513();
   check('compact mobile static markup shows exactly the three main tasks, no fake actions',()=>{const html=renderToStaticMarkup(React.createElement(render));for(const label of ['1. 주문 수집','2. 도매처별 발주 엑셀','3. 송장 입력','송장 매칭 확인'])assert(html.includes(label));assert(!html.includes('노트북 발주 폴더 선택'));});
+
+  check('no transparent overlay, separate invoice picker and lookup',()=>{
+    const html=renderToStaticMarkup(React.createElement(render));
+    assert(!html.includes('class="pick"'));assert.match(html,/type="file"[^>]*hidden=""[^>]*display:none;pointer-events:none/);
+    let files=0,reads=0;
+    const tree=view513({invoiceInput513:{current:{click:()=>files++}},compactLoad512:()=>reads++})();
+    function buttons(x){return React.Children.toArray(x).flatMap(v=>v.type==='button'?[v]:v.props?buttons(v.props.children):[])}
+    const btn=buttons(tree.props.children);
+    btn.find(x=>x.props.children==='쿠팡·토스 주문 조회').props.onClick();assert.deepEqual([reads,files],[1,0]);
+    btn.find(x=>x.props.children==='업체송장 선택').props.onClick();assert.deepEqual([reads,files],[1,1]);
+  });
+  check('same supplier second order excluded until selected and collected',()=>{
+    const row=order,candidate=classifier([row],context,'purchase')[0];
+    const other={...candidate,row:{...row,orderNo:'9988',shipmentBoxId:'9988',productName:'SECOND'}};
+    const key=u.compactMarketOrderKey(row);
+    const ui=ids=>renderToStaticMarkup(React.createElement(view513({...u,compactRows512:[candidate,other],picked513:[key],collected513:ids,groupBy:(arr,key)=>Object.groupBy(arr,key)})));
+    assert(!ui([]).includes('엑셀 생성 · 상품준비중'));
+    const section=ui([key]).split('2. 도매처별 발주 엑셀')[1];assert(section.includes('엑셀 생성 · 상품준비중'));assert(!section.includes('SECOND'));
+  });
+  check('unmapped sibling on different box holds order',()=>assert(classifier([order,{...order,id:'b',shipmentBoxId:'98765',optionId:'556'}],context,'purchase')[0].reason));
+  check('date reset effect follows state initialization',()=>assert(app.indexOf('useEffect(()=>{clearOrderList513()')>app.indexOf('const [orderApiFilter,')));
   console.log(`Verified ${count} compact cases. All transactions mocked; no external network or merchant writes.`);
 })().catch(e=>{console.error(e);process.exitCode=1;});

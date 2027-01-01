@@ -15,7 +15,7 @@ const TossPeriodWorkspace = React.lazy(() => import("./components/TossPeriodWork
 import type { MappingRef } from "./utils/unifiedCatalog";
 
 type Channel = "쿠팡" | "토스";
-type CompactCandidate512 = {row:OrderRow;vendor:string;reason:string;mapping?:MappingRow;link?:B2BVendorLink;template?:PurchaseTemplateSetting;purchase?:PurchaseRow};
+type CompactCandidate512 = {api514?:string;row:OrderRow;vendor:string;reason:string;mapping?:MappingRow;link?:B2BVendorLink;template?:PurchaseTemplateSetting;purchase?:PurchaseRow};
 type CompactFile512 = FolderZipArtifact & {vendor:string;link:B2BVendorLink;count:number;status:string};
 type MenuKey = "업무비서" | "도매처" | "간편운영" | "매핑관리" | "쿠폰관리" | "스케줄러" | "운영설정";
 type MappingWorkspaceView = "mapping" | "adminplus" | "catalogSearch" | "forms" | "purchase" | "fileCatalog";
@@ -1101,7 +1101,7 @@ const MAPPING_AUTO_UNLINK_REVISION = "v259-r5-3-1-auto-unlink-adminplus-match-20
 const MAPPING_IDENTITY_CHANGE_ONLY_REVISION = "v259-r5-3-2-identity-change-only-20260828";
 // v259-r5-4-price-final-change-time-20260828
 // v259-r5-5-system-stability-20260828
-const APP_VERSION = `${UI_RELEASE_REVISION} · 통합 검색 · 엑셀 · 수동 갱신 · 간편운영 V5.12`;
+const APP_VERSION = `${UI_RELEASE_REVISION} · 통합 검색 · 엑셀 · 수동 갱신 · 간편운영 V5.14`;
 // 회귀검증 호환 표식: V208 어드민플러스 다계정·자동발주·송장자동화
 const STORAGE_KEY = "b2b_operation_current_state";
 const LEGACY_STORAGE_KEYS = ["b2b_operation_v45_state"];
@@ -7883,6 +7883,13 @@ function App() {
   const supplierWatch=useSupplierWatch();
   const [activeMenu, setActiveMenu] = useState<MenuKey>("간편운영");
   const [compactMode512,setCompactMode512]=useState(()=>isLikelyMobileDevice());
+  const [showApi514,setShowApi514]=useState(false);
+  const [picked513,setPicked513]=useState<string[]>([]);
+  const [collected513,setCollected513]=useState<string[]>([]);
+  const invoiceInput513=useRef<HTMLInputElement>(null);
+  function clearOrderList513(){
+    setPicked513([]);setCollected513([]);setCompactRows512([]);setCompactMessage512("");
+  }
   const [compactRows512,setCompactRows512]=useState<CompactCandidate512[]>([]);
   const [compactFiles512,setCompactFiles512]=useState<CompactFile512[]>([]);
   const [compactMessage512,setCompactMessage512]=useState("");
@@ -8108,6 +8115,7 @@ function App() {
   const [lastShipmentExportRows, setLastShipmentExportRows] = useState<
     Array<Array<string | number>>
   >([]);
+  useEffect(()=>{clearOrderList513()},[orderApiFilter.startDate,orderApiFilter.endDate,settingsKey]);
   const [temporaryVendorShipmentFiles, setTemporaryVendorShipmentFiles] = useState<File[]>([]);
   const [temporaryVendorInvoiceRecords, setTemporaryVendorInvoiceRecords] = useState<InvoiceRecord[]>([]);
   const [shipmentUploadPreview, setShipmentUploadPreview] = useState<ShipmentUploadPreviewState | null>(null);
@@ -10554,7 +10562,7 @@ function App() {
         includeChannelInputFiles: true,
         downloadZip: true,
         mappingRows: effectiveMappings,
-        includeAdminPlusLinkedForManual: true,
+        includeAdminPlusLinkedForManual: false,
       });
       const ackResult = autoExport.exportedRows > 0
         ? await acknowledgeOrdersAfterPurchaseExport(effectiveSelectedRows, autoExport.purchaseRows || [])
@@ -10693,10 +10701,11 @@ function App() {
       : blocked.length
         ? []
         : filterNewPurchaseTargetRows(sourcePurchaseRows, sourceOrders, activeHistory);
-    const apiAutoRows = targetRows.filter((row) => isAdminPlusAutoPurchaseVendor(row.vendorName));
-    const manualTargetRows = options.includeAdminPlusLinkedForManual
-      ? targetRows
-      : targetRows.filter((row) => !isAdminPlusAutoPurchaseVendor(row.vendorName));
+    const roster514=options.forceAllMapped&&targetRows.length?await compactContext512():null;
+    const knownApi514=(row:PurchaseRow)=>!!roster514?.accounts.some(a=>[a.vendorName,a.label].some(n=>compactVendorKey(n)===compactVendorKey(row.vendorName)))||!!roster514?.rules.some(a=>a.accountId&&compactVendorKey(a.vendorName)===compactVendorKey(row.vendorName))||isAdminPlusAutoPurchaseVendor(row.vendorName)||!!adminPlusRuleForVendor(row.vendorName)?.accountId||adminplusAccounts.some(a=>compactVendorKey(a.vendorName)===compactVendorKey(row.vendorName));
+    const apiAutoRows=targetRows.filter(knownApi514);
+    const manualTargetRows=targetRows.filter(row=>!knownApi514(row)&&!apiAutoRows.some(a=>a.channel===row.channel&&a.orderNo===row.orderNo));
+    if(options.forceAllMapped&&apiAutoRows.length)throw Error("선택 주문에 API 업체가 있습니다. 간편 엑셀 운영 → API 업체 수동 발주에서 분리 후 진행하세요.");
     const groups = groupBy(manualTargetRows, (row) => row.vendorName);
     const entries = Object.entries(groups).filter(([, rows]) => rows.length > 0);
 
@@ -17440,8 +17449,12 @@ ${summaryRows.join("\n")}
       const vendor=mapping?.vendorName||"미매핑";
       const held=(reason:string):CompactCandidate512=>({row,vendor,reason});
       if(!compactOrderIdentity(row)||!mapping||!isMappingComplete(mapping))return held("채널·옵션ID 확정 매핑 필요");
-      if(ctx.apiLinks.some(link=>link.channel===row.channel&&compactText(link.optionId)===row.optionId&&link.accountId))return held("API 상품 연결 이력 있음");
-      const route=compactManualRoute(vendor,ctx.accounts,ctx.rules,ctx.links,ctx.templates,mode==="purchase");
+      const linked=ctx.apiLinks.filter(link=>link.channel===row.channel&&compactText(link.optionId)===row.optionId&&link.accountId);
+      const roster=ctx.accounts.filter(a=>[a.vendorName,a.label].some(n=>compactVendorKey(n)===compactVendorKey(vendor)));
+      const rules=ctx.rules.filter(a=>compactVendorKey(a.vendorName)===compactVendorKey(vendor));
+      const api514=roster.length===1&&roster[0].enabled===true?roster[0].id:undefined;
+      if(linked.length&&!api514||api514&&(linked.some(l=>l.accountId!==api514)||rules.some(l=>l.accountId&&l.accountId!==api514)))return held("API 계정·상품 연결 확인 필요");
+      const route=compactManualRoute(vendor,ctx.accounts,ctx.rules,ctx.links,ctx.templates,mode==="purchase",!!api514);
       if(route.reason||!route.link)return held(route.reason||"업체 확인 필요");
       if(mode==="purchase"){
         if(!isPaymentStatus(row.channel,row.orderStatus)||orderTrackingText(row))return held("결제완료 신규 주문 아님");
@@ -17453,13 +17466,13 @@ ${summaryRows.join("\n")}
         if((cols.vendorCode&&!mapping.vendorCode)||(cols.zip&&!row.zip)||(cols.cost&&!(Number.isFinite(mapping.cost)&&mapping.cost>0)))return held("도매코드·우편번호·원가 확인 필요");
         const p=buildPurchaseRows([row],[mapping])[0];
         if(validatePurchasePreflight([p],[row],[]).some(i=>i.level==="차단"))return held("발주 사전검사 차단");
-        return {row,vendor,reason:"",mapping,link:route.link,template:route.template,purchase:p};
+        return {row,vendor,api514,reason:"",mapping,link:route.link,template:route.template,purchase:p};
       }
       if(ctx.apiHistory.some(h=>compactHistoryMatches(row,h)))return held("API 기존 발주이력 있음");
       if(ctx.history.some(h=>compactHistoryMatches(row,h)&&compactVendorKey(h.vendorName)!==compactVendorKey(vendor)))return held("기존 발주처와 현재 매핑 불일치");
       if(!isPreparingStatus(row.channel,row.orderStatus)||orderTrackingText(row)||orderCourierText(row))return held("준비중 아님 또는 기존 송장정보 있음");
       if(journal["S"+compactAckUnit(row)])return held("이 기기에서 송장등록 시도 이력 있음");
-      return {row,vendor,reason:"",mapping,link:route.link};
+      return {row,vendor,api514,reason:"",mapping,link:route.link};
     });
     // A mixed or partially blocked shipment box must never be acknowledged or shipped as if complete.
     for(const c of classified){
@@ -17468,15 +17481,66 @@ ${summaryRows.join("\n")}
       const same=classified.filter(x=>compactAckUnit(x.row)===unit || (x.row.channel==="쿠팡"&&c.row.channel==="쿠팡"&&x.row.shipmentBoxId===c.row.shipmentBoxId));
       if(same.some(x=>x.reason||compactVendorKey(x.vendor)!==compactVendorKey(c.vendor))||!compactCompleteUnits(rows,same.map(x=>x.row)))c.reason="묶음배송 전체 상품 확인 필요";
     }
+    if(mode==="purchase"){
+      // The local purchase journal is keyed by channel and order number.
+      for(const c of classified){
+        if(c.reason)continue;
+        const siblings=classified.filter(x=>compactMarketOrderKey(x.row)===compactMarketOrderKey(c.row));
+        if(siblings.some(x=>x.reason||x.vendor!==c.vendor))c.reason="한 주문의 일부 상품 보류 또는 업체 혼합 · 전체 확인 필요";
+      }
+    }
     return classified;
   }
+  async function send514(items:CompactCandidate512[],reserve:boolean){
+    const accountId=items[0]?.api514;
+    if(!accountId||items.some(c=>c.api514!==accountId))throw Error("API 계정 혼합");
+    const rows=items.map(({row:r,mapping:m,vendor})=>({
+      channel:r.channel,orderNo:r.orderNo,optionId:r.optionId,rawOption:compactText(r.raw?.optionId)||r.optionId,
+      unit:r.channel==="쿠팡"?r.shipmentBoxId:r.orderProductId,qty:r.qty,
+      day:String(r.orderedAt||"").slice(0,10),vendor,baseQty:m?.baseQty,code:m?.vendorCode||"",name:m?.vendorProductName
+    }));
+    const result=await callApi("/api/integrations/adminplus/purchase/manual-excel",
+      {accountId,rows,action:reserve?"reserve":"inspect",confirm:reserve?"manual_excel_514":""},
+      {authorizationToken:requiredCredentialAdminToken(),secureWorkerOnly:true,noGatewayReplay:true});
+    if(result.ok!==true||(result as any).mode!=="manual_excel_514")throw Error(result.message||"서버 분리 응답 미확인");
+    return result.summary as any;
+  }
+  async function reserve514(items:CompactCandidate512[]){
+    const result=await send514(items,true);
+    if(result?.accountId!==items[0].api514||result?.reserved!==items.length)throw Error("분리 결과 미확인 · 서버 분리 이력 확인 필요");
+  }
+  async function check514(items:CompactCandidate512[],invoice:boolean){
+    const groups=groupBy(items.filter(c=>!c.reason&&c.api514),c=>c.api514!);
+    for(const group of Object.values(groups)){
+      try{
+        const result=await send514(group,false);
+        if(!Array.isArray(result?.states)||result.states.length!==group.length)throw Error("분리 상태 미확인");
+        group.forEach((c,i)=>{
+          const state=result.states[i];
+          if(invoice&&state!=="manual")c.reason="서버 수동 분리 이력 없음";
+          if(!invoice&&state!=="free")c.reason=state==="manual"?"수동 분리됨 · 기존 파일 확인":"API 발주 시도 이력 · 도매처 확인";
+        });
+      }catch{for(const c of group)c.reason="분리 이력 조회 실패 · 관리 토큰과 서버 확인";}
+    }
+  }
+  async function inspect514(){
+    if(compactLock512.current)return;
+    compactLock512.current=true;setCompactBusy512(true);
+    try{
+      const items=compactRows512.map(c=>({...c}));
+      await check514(items,false);
+      setPicked513([]);setCollected513([]);setCompactRows512(items);
+      setCompactMessage512("분리 이력 조회 종료 · 제외 사유를 확인하세요. 미발주 여부는 엑셀 생성 전 재검증합니다.");
+    }finally{compactLock512.current=false;setCompactBusy512(false)}
+  }
+
   async function compactLoad512() {
     if(compactLock512.current||orderSelectionBusy||shipmentUploadBusy||adminplusAutomationBusy)return;
-    compactLock512.current=true;setCompactBusy512(true);setCompactRows512([]);setCompactMessage512("쿠팡·토스 실제 주문과 서버 업체·매핑을 조회 중입니다.");
+    compactLock512.current=true;setCompactBusy512(true);clearOrderList513();setCompactMessage512("쿠팡·토스 실제 주문과 서버 업체·매핑을 조회 중입니다.");
     try {
       const ctx=await compactContext512();const rows=await compactReadOrders512("purchase");
       const classified=compactClassify512(rows,ctx,"purchase");setCompactRows512(classified);
-      setCompactMessage512(`로그인 업체 발주 가능 ${classified.filter(c=>!c.reason).length}건 · 제외/확인 ${classified.filter(c=>c.reason).length}건`);
+      setCompactMessage512(`로그인 업체 ${classified.filter(c=>!c.reason&&!c.api514).length}행 · API 수동 검토 ${classified.filter(c=>!c.reason&&c.api514).length}행 · 제외/확인 ${classified.filter(c=>c.reason).length}건`);
     }catch(e){setCompactMessage512(`조회 중단: ${String(e)}`);}finally{compactLock512.current=false;setCompactBusy512(false);}
   }
   async function compactGenerate512(vendor:string,expected:CompactCandidate512[],browserLocked=false):Promise<void> {
@@ -17484,13 +17548,16 @@ ${summaryRows.join("\n")}
     if(!browserLocked&&typeof navigator!=="undefined"&&navigator.locks){
       await navigator.locks.request(`b2b-compact512-${settingsKey}`,{ifAvailable:true},async lock=>{if(!lock){setCompactMessage512("다른 브라우저 탭에서 작업 중입니다.");return;}await compactGenerate512(vendor,expected,true);});return;
     }
+    if(expected.some(c=>c.api514)&&!window.confirm("도매처에서 기존 발주·결제 내역이 없음을 확인하셨나요? 다음 단계에서 엑셀 생성을 승인하면 해당 주문은 자동발주에서 계속 제외됩니다. 파일 저장 실패 시 재발주하지 말고 분리 이력을 확인하세요."))return;
     if(!window.confirm(`${vendor} ${expected.length}건 발주 엑셀 생성 후 쿠팡·토스 상품준비중으로 변경합니다. 실제 도매처 발주·결제는 별도입니다. 다른 기기에서 같은 주문 작업 중이 아닌지 확인해주세요.`))return;
     compactLock512.current=true;setCompactBusy512(true);setCompactMessage512("발주 직전 주문 상태·매핑·이력 재확인 중입니다.");
     try{
       const ctx=await compactContext512();const all=await compactReadOrders512("purchase");
-      const fresh=compactClassify512(all,ctx,"purchase");setCompactRows512(fresh);
-      const chosen=fresh.filter(c=>!c.reason&&compactVendorKey(c.vendor)===compactVendorKey(vendor));
-      const fingerprint=(cs:CompactCandidate512[])=>JSON.stringify(cs.map(c=>JSON.stringify([compactOrderIdentity(c.row),c.row.qty,c.vendor,c.mapping?.vendorCode,c.mapping?.vendorProductName,c.mapping?.baseQty,c.mapping?.cost,c.template?.id,c.template?.columns,c.template?.headerRows,c.template?.startRow,c.link?.url,c.row.receiverName,c.row.receiverPhone,c.row.zip,c.row.address,c.row.memo])).sort());
+      const fresh=compactClassify512(all,ctx,"purchase");
+      const wanted=new Set(expected.map(c=>compactMarketOrderKey(c.row)));
+      const chosen=fresh.filter(c=>wanted.has(compactMarketOrderKey(c.row)));
+      if(chosen.some(c=>c.reason||c.vendor!==vendor))throw Error("선택 주문의 업체 또는 발주 가능 상태 변경");
+      const fingerprint=(cs:CompactCandidate512[])=>JSON.stringify(cs.map(c=>JSON.stringify([compactOrderIdentity(c.row),c.api514,c.row.qty,c.vendor,c.mapping?.vendorCode,c.mapping?.vendorProductName,c.mapping?.baseQty,c.mapping?.cost,c.row.productName,c.row.optionName,c.template?.id,c.template?.columns,c.template?.headerRows,c.template?.startRow,c.link?.url,c.row.receiverName,c.row.receiverPhone,c.row.zip,c.row.address,c.row.memo])).sort());
       if(!chosen.length||fingerprint(chosen)!==fingerprint(expected)||!compactCompleteUnits(all,chosen.map(c=>c.row)))throw Error("조회 이후 주문/매핑/양식 변경. 새 목록 확인 후 다시 선택하세요.");
       const purchases=chosen.map(c=>c.purchase!);const source=chosen.map(c=>c.row);
       const template={...chosen[0].template!,vendorName:purchases[0].vendorName};
@@ -17501,6 +17568,7 @@ ${summaryRows.join("\n")}
       if(!blob.size)throw Error("엑셀 생성 실패");
       // Reserve on this browser before presenting/downloading file. No credentials or addresses in journal.
       const keys=Array.from(new Set(source.map(r=>"P"+compactMarketOrderKey(r))));
+      if(chosen.some(c=>c.api514))await reserve514(chosen);
       compactRemember(localStorage,settingsKey,keys,"purchase");
       const file={filename,blob,vendor,link:chosen[0].link!,count:source.length,status:"파일 생성 · 상태변경 미확인"};
       setCompactFiles512(prev=>[file,...prev]);
@@ -17525,6 +17593,7 @@ ${summaryRows.join("\n")}
   }
   async function compactShipmentData512(){
     const ctx=await compactContext512();const all=await compactReadOrders512("invoice");const classified=compactClassify512(all,ctx,"invoice");
+    if(classified.some(c=>c.api514))await check514(classified,true);
     const previewRows:InvoicePreviewRow[]=classified.map(c=>{
       const base=matchInvoices([c.row],c.mapping?buildPurchaseRows([c.row],[c.mapping]):[],[])[0];
       if(!base)return null;
@@ -17578,19 +17647,50 @@ ${summaryRows.join("\n")}
     }catch(e){setShipmentUploadPreview(null);setShipmentPreviewMessage(`등록 중단 또는 결과 미확인: ${String(e)}. 재전송하지 말고 판매자센터를 확인하세요.`);}finally{compactLock512.current=false;setShipmentUploadBusy(false);}
   }
   function renderCompact512(){
-    const groups=Object.entries(groupBy<CompactCandidate512>(compactRows512.filter(c=>!c.reason),c=>c.vendor));
+    const available=compactRows512.filter(c=>!c.reason&&(!c.api514||showApi514));
+    const orders=Object.entries(groupBy<CompactCandidate512>(available,c=>compactMarketOrderKey(c.row)));
+    const selected=orders.filter(([key])=>picked513.includes(key));
+    const collected=available.filter(c=>collected513.includes(compactMarketOrderKey(c.row)));
+    const groups=Object.entries(groupBy<CompactCandidate512>(collected,c=>c.vendor));
     const held=compactRows512.filter(c=>c.reason);const busy=compactBusy512||shipmentUploadBusy||orderSelectionBusy||adminplusAutomationBusy;
     return <section className="compact512" aria-label="간편 엑셀 운영">
-      <div className="compact512-card"><h2>1. 주문 수집</h2><p>로그인 방식 업체의 결제완료 주문만 분류합니다. API 연결 업체는 기존 서버에서 처리합니다.</p>
+      <div className="compact512-card"><h2>1. 주문 수집</h2><p>로그인 업체 주문을 먼저 표시합니다. API 주문은 엑셀 생성 승인 전까지 자동발주 대상입니다.</p>
         <div className="compact512-actions"><button type="button" className="secondary" disabled={busy} onClick={()=>applyOrderDateRange(1)}>오늘</button><button type="button" className="secondary" disabled={busy} onClick={()=>applyOrderDateRange(7)}>최근 7일</button><span>{orderApiFilter.startDate} ~ {orderApiFilter.endDate}</span></div>
-        <button type="button" className="btn-api" disabled={busy||invalidRange} onClick={()=>void compactLoad512()}>{compactBusy512?"확인 중":"쿠팡·토스 주문 조회"}</button><p role="status" aria-live="polite">{compactMessage512}</p></div>
-      <div className="compact512-card"><h2>2. 도매처별 발주 엑셀</h2><p>파일 생성 후 상품준비중으로 변경합니다. 실제 업체 사이트에서 발주·결제까지 완료하세요. 다른 기기와 동시에 처리하지 마세요.</p>
+        <button type="button" className="btn-api" disabled={busy||invalidRange} onClick={()=>void compactLoad512()}>{compactBusy512?"확인 중":"쿠팡·토스 주문 조회"}</button><p role="status" aria-live="polite">{compactMessage512}</p>
+        {compactRows512.some(c=>c.api514)&&<div className="compact512-group">
+          <button type="button" className="secondary" disabled={busy} aria-expanded={showApi514} onClick={()=>{setPicked513([]);setCollected513([]);setShowApi514(!showApi514)}}>API 업체 수동 발주 {showApi514?"접기":"펼치기"}</button>
+          {showApi514&&<><p>API 주문은 한 건씩 선택하세요. 업체에서 미발주를 확인한 후 파일을 생성하세요. 서버 분리와 송장 확인에는 연결·설정의 운영 서버 관리 토큰이 필요합니다.</p>
+          <button type="button" disabled={busy} className="secondary" onClick={()=>void inspect514()}>서버 분리 이력 확인</button></>}
+        </div>}
+        {orders.length>0&&<>
+          <div className="compact512-actions">
+            <button type="button" className="secondary" disabled={busy} onClick={()=>{setCollected513([]);setPicked513(selected.length?[]:orders.filter(([,items])=>!items.some(c=>c.api514)).map(([key])=>key))}}>{selected.length?"선택 해제":"로그인 업체 전체 선택"}</button>
+            <span>선택 {selected.length} / {orders.length}주문</span>
+          </div>
+          {orders.map(([key,items])=><label key={key} className="compact513-order">
+            <input type="checkbox" disabled={busy} checked={picked513.includes(key)} onChange={e=>{
+              const checked=e.currentTarget.checked;setCollected513([]);
+              setPicked513(prev=>checked?[...prev,key]:prev.filter(k=>k!==key));
+            }}/>
+            <span><strong>{items[0].api514?"API 수동 · ":""}{items[0].vendor} · {items[0].row.channel}</strong><br/>주문번호 {items[0].row.orderNo}
+            {items.map(c=><span key={compactOrderIdentity(c.row)} style={{display:"block"}}>{c.row.productName} / {c.row.optionName} · 주문 {c.row.qty}개</span>)}</span>
+          </label>)}
+          <button className="btn-api" type="button" disabled={busy||!selected.length||groups.length>0} onClick={()=>setCollected513(selected.map(([k])=>k))}>선택 주문 수집 ({selected.length}건)</button>
+          <p>수집은 이 화면에만 유지됩니다. 선택을 바꾸면 다시 수집하세요.</p>
+        </>}
+        {held.length>0&&<details><summary>제외 사유 {held.length}건</summary>{held.map((c,i)=><p key={i}>{c.row.channel} · {c.vendor} · {c.row.productName} — {c.reason}</p>)}</details>}
+      </div>
+      <div className="compact512-card"><h2>2. 도매처별 발주 엑셀</h2><p>엑셀 생성 시 상품준비중으로 전환을 요청합니다. 도매처를 열어 해당 파일을 업로드하고 발주·결제를 완료하세요. 두 기기에서 동시에 처리하지 마세요.</p>
         {!isLikelyMobileDevice()&&folderApiSupported()&&<><button type="button" className="secondary" disabled={busy} onClick={()=>void pickManagedFolder("purchase")}>노트북 발주 폴더 선택{folderHandles.purchase?` · ${folderHandles.purchase.name}`:""}</button><p>{folderMessage}</p></>}
         {groups.map(([vendor,items])=><div key={vendor} className="compact512-group"><strong>{vendor} · {items.length}건</strong><p>발주 수량 {items.reduce((n,c)=>n+(c.purchase?.purchaseQty||0),0)}개</p><details><summary>상품 목록 확인</summary>{items.map((c,i)=><p key={i}>{c.row.channel} · {c.row.productName} / {c.row.optionName} · {c.purchase?.purchaseQty}개</p>)}</details><div className="compact512-actions"><button type="button" className="btn-run" disabled={busy} onClick={()=>void compactGenerate512(vendor,items)}>엑셀 생성 · 상품준비중</button><button type="button" className="secondary" onClick={()=>window.open(items[0].link!.url,"_blank","noopener,noreferrer")}>도매처 열기</button></div></div>)}
-        {held.length>0&&<details><summary>제외/확인 {held.length}건</summary>{held.map((c,i)=><p key={i}>{c.row.channel} · {c.vendor} · {c.row.productName} — {c.reason}</p>)}</details>}
-        {compactFiles512.map(f=><div className="compact512-group" key={f.filename}><strong>{f.vendor} · {f.count}건</strong><p>{f.status}</p><div className="compact512-actions"><button type="button" className="btn-download" onClick={()=>saveBlobWithDownload(f.filename,f.blob)}>엑셀 다시 다운로드</button><button type="button" className="secondary" onClick={()=>window.open(f.link.url,"_blank","noopener,noreferrer")}>도매처 열기</button></div></div>)}
+
+        {compactFiles512.map(f=><div className="compact512-group" key={f.filename}><strong>{f.vendor} · {f.count}건</strong><p>{f.filename}<br/>{f.status}</p><div className="compact512-actions"><button type="button" className="btn-download" onClick={()=>saveBlobWithDownload(f.filename,f.blob)}>엑셀 다시 다운로드</button><button type="button" className="secondary" onClick={()=>window.open(f.link.url,"_blank","noopener,noreferrer")}>도매처 열기</button></div></div>)}
       </div>
-      <div className="compact512-card"><h2>3. 송장 입력</h2><p>업체 송장 파일을 선택한 뒤 정확히 일치하는 주문만 등록합니다.</p><div className="compact512-actions"><label className="pick">업체송장 선택<input type="file" aria-label="업체송장 선택" multiple accept=".xlsx,.xls,.csv,text/csv" disabled={busy} onChange={handleVendorShipmentFilesToPurchase}/></label><button type="button" className="btn-run" disabled={busy||!temporaryVendorInvoiceRecords.length} onClick={()=>void compactPreviewShipment512()}>송장 매칭 확인</button></div>{renderTemporaryShipmentPanel()}</div>
+      <div className="compact512-card"><h2>3. 송장 입력</h2><p>업체 송장 파일을 선택한 뒤 정확히 일치하는 주문만 등록합니다.</p><div className="compact512-actions"><button type="button" className="secondary" disabled={busy} onClick={()=>invoiceInput513.current?.click()}>업체송장 선택</button><input ref={invoiceInput513} type="file" hidden tabIndex={-1} style={{display:"none",pointerEvents:"none"}} multiple accept=".xlsx,.xls,.csv,text/csv" disabled={busy} onChange={event=>{
+          if(!event.currentTarget.files?.length)return;
+          setTemporaryVendorShipmentFiles([]);setTemporaryVendorInvoiceRecords([]);setShipmentUploadPreview(null);
+          void handleVendorShipmentFilesToPurchase(event);
+        }}/><button type="button" className="btn-run" disabled={busy||!temporaryVendorInvoiceRecords.length} onClick={()=>void compactPreviewShipment512()}>송장 매칭 확인</button></div>{!temporaryVendorShipmentFiles.length&&!shipmentUploadPreview&&shipmentPreviewMessage&&!shipmentPreviewMessage.startsWith("업체송장 선택 파일은")&&<p role="status">{shipmentPreviewMessage}</p>}{renderTemporaryShipmentPanel()}</div>
       <div className="compact512-card"><button type="button" className="secondary" disabled={busy||manual510Busy||invalidRange} onClick={()=>void syncManual510()}>{manual510Busy?"동기화 중":"API 업체 수동결제 동기화"}</button>{manual510Message&&<p role="status">{manual510Message}</p>}</div>
     </section>;
   }

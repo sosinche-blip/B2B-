@@ -38,15 +38,15 @@ export function compactAckUnit(row: CompactOrderIdentity) {
 type VendorName = {vendorName: string; label?: string; accountId?: string};
 type VendorLink = VendorName & {enabled: boolean; url: string};
 type VendorTemplate = VendorName & {enabled: boolean; columns: Record<string,string>; headerRows: string[][]; startRow: number};
-export function compactManualRoute<L extends VendorLink,T extends VendorTemplate>(vendor: string, accounts: VendorName[], rules: VendorName[], links: L[], templates: T[], needTemplate = true) {
+export function compactManualRoute<L extends VendorLink,T extends VendorTemplate>(vendor: string, accounts: VendorName[], rules: VendorName[], links: L[], templates: T[], needTemplate = true, verifiedAccount = false) {
   const key = compactVendorKey(vendor);
   if (!key) return {reason:"업체 미확인"} as const;
   if (["진과","프레쉬센터","대봉유통"].includes(key)) return {reason:"미사용 업체"} as const;
-  if ([...accounts,...rules].some(a => compactVendorRelated(vendor,a.vendorName) || compactVendorRelated(vendor,a.label))) return {reason:"API 연결 업체 (자동화 중지·오류 포함)"} as const;
+  if (!verifiedAccount && [...accounts,...rules].some(a => compactVendorRelated(vendor,a.vendorName) || compactVendorRelated(vendor,a.label))) return {reason:"API 연결 업체 (자동화 중지·오류 포함)"} as const;
   const matchedLinks = links.filter(a => compactVendorKey(a.vendorName) === key);
   if (matchedLinks.length !== 1 || matchedLinks[0].enabled !== true || !compactSafeUrl(matchedLinks[0].url)) return {reason:"활성 업체 주소 확인 필요"} as const;
   // Aliased/unregistered AdminPlus accounts cannot be safely distinguished using a website URL alone.
-  if (/(^|\.)adminplus\.co\.kr$/i.test(new URL(matchedLinks[0].url).hostname)) return {reason:"AdminPlus API 미연결 여부 확인 필요"} as const;
+  if (!verifiedAccount && /(^|\.)adminplus\.co\.kr$/i.test(new URL(matchedLinks[0].url).hostname)) return {reason:"AdminPlus API 미연결 여부 확인 필요"} as const;
   if (!needTemplate) return {reason:"",link:matchedLinks[0],template:undefined} as const;
   const matchedTemplates = templates.filter(a => compactVendorKey(a.vendorName) === key && a.enabled === true);
   if (matchedTemplates.length !== 1) return {reason:"업체 전용 발주양식 확인 필요"} as const;
