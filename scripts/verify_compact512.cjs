@@ -196,7 +196,7 @@ async function mockGenerate({failBlob=false,failAck=false,change=false,partial=f
     data.forEach((p,i)=>{const r=out[i+1];assert.deepEqual(r.slice(0,3),[p.orderNo,p.vendorProductName,1]);assert.deepEqual(r.slice(7,10),[p.zip,p.address,p.memo]);assert(r.slice(10).every(x=>x===""));});
   });
   check("519 invalid column and unrelated conflicts remain blocked",()=>{
-    for(const fields of [{zip:"Z"},{zip:8},{zip:"I",receiverPhone:"X"},{zip:"I",vendorCode:"J"},{zip:"I",senderZip:"H"}])assert(czroute(changed519(fields)).reason);
+    for(const fields of [{zip:"Z"},{zip:8},{zip:"I",receiverPhone:"X"},{zip:"I",vendorCode:"Q"},{zip:"I",senderZip:"H"}])assert(czroute(changed519(fields)).reason);
     const t=changed519({zip:"I"});assert(czroute(t,link).reason);assert(czroute({...t,headerRows:[header518.map((v,i)=>i===7?"other":v)]}).reason);
   });
   const sender520={name:"테스트",phone:"00000000000"};
@@ -228,14 +228,50 @@ async function mockGenerate({failBlob=false,failAck=false,change=false,partial=f
   });
   check("520 multiple invalid fields reported together and invalid zip held",()=>{
     const r=run520([{...orders520[0],zip:"1234"}],ctx520,"purchase")[0];assert.match(r.reason,/H열/);
-    const reason=czroute(changed519({senderZip:"I",optionId:"O",vendorCode:"C"})).reason;
-    for(const term of ["I열","O열","N열"])assert(reason.includes(term));
+    const reason=czroute(changed519({senderZip:"I",optionId:"O",cost:"C"})).reason;
+    for(const term of ["I열","O열","K열"])assert(reason.includes(term));
   });
   check("520 optional code and cost checked when configured, wrong headers held",()=>{
     const configured={...ctx520,templates:[changed519({vendorCode:"N",cost:"K"})]};
-    const bad={...configured,maps:configured.maps.map(m=>({...m,vendorCode:"",cost:0}))};
+    const bad={...configured,maps:configured.maps.map(m=>({...m,vendorCode:"   ",cost:0}))};
     const reason=run520(orders520,bad,"purchase")[0].reason;assert(reason.includes("N열")&&reason.includes("K열"));
     for(let j=0;j<15;j++)assert(czroute({...stale520,headerRows:[header518.map((s,i)=>j===i?"wrong":s)]}).reason);
+  });
+  check("521 all in-range destinations including stale B route code to N without overwriting other fields",()=>{
+    for(const vendorCode of "ABCDEFGHIJKLMNO"){
+      const ctx={...ctx520,templates:[{...stale520,columns:{...stale520.columns,vendorCode}}],maps:ctx520.maps.map((m,i)=>({...m,vendorCode:i?"":"00027"}))};
+      const before=JSON.stringify(ctx),cs=run520(orders520,ctx,"purchase");
+      assert.equal(cs.length,2);
+      cs.forEach((c,i)=>{
+        assert.equal(c.reason,"");assert.equal(c.template.columns.vendorCode,"N");
+        const rows=write([c.purchase],[c.template]);
+        assert.deepEqual(rows,write([c.purchase],[{...cz,columns:{...u.choigozipColumns518}}]));
+        assert.equal(rows[1][1],"300g x "+(i+1));assert.equal(rows[1][2],1);
+        assert.equal(rows[1][13],i?"":"00027");assert.equal(rows[1][14],"");
+        rows[1][13]=i?"INVENTED":"";
+        assert.match(u.choigozipIssues520(rows[1],c.row,c.mapping,c.template.columns,sender520),/N열/);
+      });
+      assert.equal(JSON.stringify(ctx),before);
+    }
+  });
+  check("521 two packs with no codes, missing name blocked, no use of Toss IDs",()=>{
+    const ctx={...ctx520,templates:[{...stale520,columns:{...stale520.columns,vendorCode:"B"}}],maps:ctx520.maps.map(m=>({...m,vendorCode:undefined}))};
+    const cs=run520(orders520,ctx,"purchase");
+    assert(cs.every(c=>c.reason===""));
+    const out=write(cs.map(c=>c.purchase),[cs[0].template]);
+    assert.equal(out.length,3);assert.notEqual(out[1][1],out[2][1]);
+    for(const line of out.slice(1))assert.equal(line[13],"");
+    ctx.maps[0].vendorProductName="";
+    assert.match(run520(orders520,ctx,"purchase")[0].reason,/B열/);
+  });
+  check("521 no malformed codes, no change outside exact layout or other vendors",()=>{
+    for(const vendorCode of [123,"   ",false]){
+      const ctx={...ctx520,templates:[changed519({vendorCode:"B"})],maps:ctx520.maps.map(m=>({...m,vendorCode}))};
+      assert.match(run520(orders520,ctx,"purchase")[0].reason,/N열/);
+    }
+    assert(czroute(changed519({vendorCode:"B"}),link).reason);
+    assert(czroute({...changed519({vendorCode:"B"}),headerRows:[[...header518].reverse()]}).reason);
+    assert(route([],[],[link],[{...template,columns:{...template.columns,vendorCode:"B"}}]).reason);
   });
   console.log(`Verified ${count} compact cases. All transactions mocked; no external network or merchant writes.`);
 })().catch(e=>{console.error(e);process.exitCode=1;});

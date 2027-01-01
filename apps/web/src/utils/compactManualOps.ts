@@ -67,8 +67,8 @@ function choigozip518<T extends VendorTemplate>(t:T,url:string){
       issues.push(Object.hasOwn(choigozipColumns518,key)?choigozipHeader518[choigozipColumns518[key].charCodeAt(0)-65]+" 열 문자 오류":"추가 열 문자 오류");
     }else if(col&&!Object.hasOwn(choigozipColumns518,key)){
       issues.push((Object.hasOwn(extra,key)?extra[key]:"추가 항목")+" "+col+"열");
-    }else if(col&&(key==="cost"||key==="vendorCode")&&col!==choigozipColumns518[key]){
-      issues.push(key==="cost"?"공급가 K열":"상품코드 N열");
+    }else if(col&&key==="cost"&&col!==choigozipColumns518[key]){
+      issues.push("공급가 K열");
     }
   }
   if(issues.length)return {reason:"최고집 양식 확인 · "+issues.join(", ")} as const;
@@ -83,14 +83,16 @@ type SheetOrder520={orderNo:string;receiverName:string;receiverPhone:string;addr
 type SheetMap520={vendorProductName:string;baseQty:number;cost?:number;vendorCode?:string};
 export function choigozipIssues520(cells:unknown[],row:SheetOrder520,map:SheetMap520,cols:Record<string,string>,sender:{name:string;phone:string}){
   if(!Array.isArray(cells)||cells.length!==15)return "최고집 발주 파일 15열 확인 필요";
+  // The desktop writer emits an empty cell for an absent code. Never substitute a market ID.
+  const code=cols.vendorCode?(map.vendorCode??""):"";
   const expected=[row.orderNo,map.vendorProductName,row.qty*map.baseQty,sender.name,sender.phone,
-    row.receiverName,row.receiverPhone,row.zip,row.address,row.memo??"",cols.cost?map.cost:"","","",cols.vendorCode?map.vendorCode:"",""];
+    row.receiverName,row.receiverPhone,row.zip,row.address,row.memo??"",cols.cost?map.cost:"","","",code,""];
   const bad:string[]=[];
   expected.forEach((value,i)=>{
     const actual=i===9?(cells[i]??""):cells[i];
     if(actual!==value||(i<9&&i!==2&&!compactText(value))||(i===2&&!compactValidQty(Number(value)))||
       (i===7&&!/^\d{5}$/.test(String(value)))||(i===10&&cols.cost&&!(Number.isFinite(map.cost)&&Number(map.cost)>0))||
-      (i===13&&cols.vendorCode&&!compactText(value)))bad.push(choigozipHeader518[i]+" "+String.fromCharCode(65+i)+"열");
+      (i===13&&cols.vendorCode&&code!==""&&!compactText(code)))bad.push(choigozipHeader518[i]+" "+String.fromCharCode(65+i)+"열");
   });
   return bad.length?"최고집 출력 확인 · "+bad.join(", "):"";
 }
