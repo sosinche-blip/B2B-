@@ -131,6 +131,7 @@ type CoupangOptionMasterRow = {
 };
 
 type OrderRow = {
+  diagnostic5141?:string;
   id: string;
   channel: Channel;
   orderNo: string;
@@ -1101,7 +1102,7 @@ const MAPPING_AUTO_UNLINK_REVISION = "v259-r5-3-1-auto-unlink-adminplus-match-20
 const MAPPING_IDENTITY_CHANGE_ONLY_REVISION = "v259-r5-3-2-identity-change-only-20260828";
 // v259-r5-4-price-final-change-time-20260828
 // v259-r5-5-system-stability-20260828
-const APP_VERSION = `${UI_RELEASE_REVISION} · 통합 검색 · 엑셀 · 수동 갱신 · 간편운영 V5.14`;
+const APP_VERSION = `${UI_RELEASE_REVISION} · 통합 검색 · 엑셀 · 수동 갱신 · 간편운영 V5.14.1`;
 // 회귀검증 호환 표식: V208 어드민플러스 다계정·자동발주·송장자동화
 const STORAGE_KEY = "b2b_operation_current_state";
 const LEGACY_STORAGE_KEYS = ["b2b_operation_v45_state"];
@@ -17420,6 +17421,23 @@ ${summaryRows.join("\n")}
     if(mapped.ok!==true||!Array.isArray(mapped.data?.mappings)||!mapped.data.mappings.length)throw Error("서버 확정 매핑 확인 실패");
     return {maps:mapped.data.mappings,accounts,rules:d.adminplusAutomation.accountRules,links:d.b2bVendorLinks,templates:d.purchaseTemplates,apiLinks:d.adminplusProductLinks,apiHistory:d.adminplusPurchaseHistory,history:[...purchaseHistory,...(d.purchaseHistory||[]),...d.adminplusPurchaseHistory]};
   }
+function resolve5141(row:OrderRow,masters:TossOptionIdRow[]){
+  const id=(v:unknown)=>typeof v==="string"?v.trim():"";
+  const unique=(vs:unknown[])=>Array.from(new Set(vs.map(id).filter(Boolean)));
+  const stocks=unique([row.raw?.tossStockId,row.raw?.stockId]);
+  const products=unique([row.raw?.tossProductId,row.raw?.productId]);
+  const current=id(row.optionId),stock=stocks[0],product=products[0];
+  const fail=(why:string)=>({optionId:"",why});
+  if(stocks.length>1||products.length>1)return fail("토스 상품 또는 재고 ID 충돌");
+  if(!stock&&!current)return fail("토스 주문 옵션·재고 ID 누락");
+  const candidates=masters.filter(m=>(!product||id(m.productId)===product)&&
+    (stock?id(m.stockId)===stock:[id(m.stockId),id(m.optionId)].includes(current)));
+  if(candidates.length!==1)return fail(candidates.length?"토스 옵션 후보 중복":"토스 상품·재고 ID 일치 항목 없음");
+  const optionId=id(candidates[0].optionId);
+  if(!/^\d+$/.test(optionId)||masters.filter(m=>id(m.optionId)===optionId).length!==1)return fail("토스 실제 옵션 ID 누락 또는 중복");
+  if(current&&current!==stock&&current!==optionId&&stock)return fail("토스 주문 옵션과 재고 ID 불일치");
+  return {optionId,why:""};
+}
   async function compactReadOrders512(mode:"purchase"|"invoice") {
     const results=await Promise.all((["쿠팡","토스"] as Channel[]).map(async channel=>{
       const query=orderQueryForChannel(channel,mode);
@@ -17434,10 +17452,8 @@ ${summaryRows.join("\n")}
       if(!masters.length)throw Error("토스 실제 옵션ID 확인 실패");
       rows=rows.map(row=>{
         if(row.channel!=="토스")return row;
-        const id=compactText(row.optionId);
-        const found=masters.filter(m=>id&&[compactText(m.stockId),compactText(m.optionId)].includes(id));
-        // Do not use product name, management text, or stale local bridge as an option identifier.
-        return {...row,optionId:found.length===1?found[0].optionId:""};
+        const resolved=resolve5141(row,masters);
+        return {...row,optionId:resolved.optionId,diagnostic5141:resolved.why};
       });
     }
     return rows;
@@ -17448,14 +17464,20 @@ ${summaryRows.join("\n")}
       const mapping=compactExactMapping(row,ctx.maps);
       const vendor=mapping?.vendorName||"미매핑";
       const held=(reason:string):CompactCandidate512=>({row,vendor,reason});
-      if(!compactOrderIdentity(row)||!mapping||!isMappingComplete(mapping))return held("채널·옵션ID 확정 매핑 필요");
+      if(row.diagnostic5141)return held(row.diagnostic5141);
+      if(!compactOrderIdentity(row))return held("주문번호·상품주문번호·배송묶음 또는 옵션 ID 확인 필요");
+      if(!mapping)return held(ctx.maps.filter(m=>m.channel===row.channel&&compactText(m.optionId)===row.optionId).length>1?"서버 매핑 중복":"서버에 일치하는 채널·옵션 ID 없음");
+      if(!isMappingComplete(mapping))return held("매핑의 도매처명 또는 상품명 누락");
       const linked=ctx.apiLinks.filter(link=>link.channel===row.channel&&compactText(link.optionId)===row.optionId&&link.accountId);
       const roster=ctx.accounts.filter(a=>[a.vendorName,a.label].some(n=>compactVendorKey(n)===compactVendorKey(vendor)));
       const rules=ctx.rules.filter(a=>compactVendorKey(a.vendorName)===compactVendorKey(vendor));
       const api514=roster.length===1&&roster[0].enabled===true?roster[0].id:undefined;
       if(linked.length&&!api514||api514&&(linked.some(l=>l.accountId!==api514)||rules.some(l=>l.accountId&&l.accountId!==api514)))return held("API 계정·상품 연결 확인 필요");
       const route=compactManualRoute(vendor,ctx.accounts,ctx.rules,ctx.links,ctx.templates,mode==="purchase",!!api514);
-      if(route.reason||!route.link)return held(route.reason||"업체 확인 필요");
+      if(route.reason||!route.link){
+        if(api514&&route.reason==="업체 전용 발주양식 확인 필요")return held("API 수동 엑셀용 활성 양식 "+ctx.templates.filter(t=>t.enabled&&compactVendorKey(t.vendorName)===compactVendorKey(vendor)).length+"개 · 업체별 양식에서 1개 확인 필요 (자동발주 상태 별도)");
+        return held(route.reason||"업체 확인 필요");
+      }
       if(mode==="purchase"){
         if(!isPaymentStatus(row.channel,row.orderStatus)||orderTrackingText(row))return held("결제완료 신규 주문 아님");
         if(ctx.history.some(h=>compactHistoryMatches(row,h))||journal["P"+compactMarketOrderKey(row)])return held("기존 발주·파일생성 또는 처리 확인 필요");
@@ -17678,7 +17700,7 @@ ${summaryRows.join("\n")}
           <button className="btn-api" type="button" disabled={busy||!selected.length||groups.length>0} onClick={()=>setCollected513(selected.map(([k])=>k))}>선택 주문 수집 ({selected.length}건)</button>
           <p>수집은 이 화면에만 유지됩니다. 선택을 바꾸면 다시 수집하세요.</p>
         </>}
-        {held.length>0&&<details><summary>제외 사유 {held.length}건</summary>{held.map((c,i)=><p key={i}>{c.row.channel} · {c.vendor} · {c.row.productName} — {c.reason}</p>)}</details>}
+        {held.length>0&&<details><summary>제외 사유 {held.length}건</summary>{held.map((c,i)=><p key={i}>{c.row.channel} · {c.vendor} · {c.row.productName} / {c.row.optionName} · 옵션 ID {c.row.optionId||'미확인'} — {c.reason}</p>)}</details>}
       </div>
       <div className="compact512-card"><h2>2. 도매처별 발주 엑셀</h2><p>엑셀 생성 시 상품준비중으로 전환을 요청합니다. 도매처를 열어 해당 파일을 업로드하고 발주·결제를 완료하세요. 두 기기에서 동시에 처리하지 마세요.</p>
         {!isLikelyMobileDevice()&&folderApiSupported()&&<><button type="button" className="secondary" disabled={busy} onClick={()=>void pickManagedFolder("purchase")}>노트북 발주 폴더 선택{folderHandles.purchase?` · ${folderHandles.purchase.name}`:""}</button><p>{folderMessage}</p></>}
