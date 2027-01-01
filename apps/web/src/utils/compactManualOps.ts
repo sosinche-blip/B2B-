@@ -38,6 +38,18 @@ export function compactAckUnit(row: CompactOrderIdentity) {
 type VendorName = {vendorName: string; label?: string; accountId?: string};
 type VendorLink = VendorName & {enabled: boolean; url: string};
 type VendorTemplate = VendorName & {enabled: boolean; columns: Record<string,string>; headerRows: string[][]; startRow: number};
+// sample.mgb2bmall.xlsx, A1:L1. No market identifiers in supplier files.
+const mangoHeaders = ["상호명","상호 연락처","주문상품명(옵션포함)","수량","수령인","수령인 휴대전화","수령인 주소","수령인 우편번호","배송메세지","발주일","택배사","운송장번호"];
+const mangoCols = {senderName:"A",senderPhone:"B",vendorProductName:"C",purchaseQty:"D",receiverName:"E",receiverPhone:"F",address:"G",zip:"H",memo:"I",channel:"",orderNo:"",optionId:"",vendorCode:"",cost:"",senderAddress:"",senderZip:"",senderAddress2:""};
+const mangoId = "compact-mgb2bmall-5152";
+export function compactMangoSheet(template:{id:string;vendorName:string},rows:Array<Array<string|number>>,now=Date.now()){
+  if(template.id!==mangoId||compactVendorKey(template.vendorName)!=="망고컴퍼니"||rows.length<2||JSON.stringify(rows[0])!==JSON.stringify(mangoHeaders))throw Error("망고컴퍼니 공식 양식 확인 필요");
+  const day=new Date(now+9*3600000).toISOString().slice(0,10);
+  return {name:"ssssjang_20241127_10_d888",rows:[mangoHeaders.slice(),...rows.slice(1).map(r=>{
+    if(r.length!==12||[0,1,2,4,5,6,7].some(i=>!compactText(r[i]))||!compactValidQty(r[3] as number)||!/^\d{5}$/.test(String(r[7]))||r.slice(9).some(v=>v!==""))throw Error("망고컴퍼니 상호·연락처·상품·수량·배송정보 확인 필요");
+    return [...r.slice(0,9),day,"",""];
+  })]};
+}
 export function compactManualRoute<L extends VendorLink,T extends VendorTemplate>(vendor: string, accounts: VendorName[], rules: VendorName[], links: L[], templates: T[], needTemplate = true, verifiedAccount = false) {
   const key = compactVendorKey(vendor);
   if (!key) return {reason:"업체 미확인"} as const;
@@ -49,6 +61,19 @@ export function compactManualRoute<L extends VendorLink,T extends VendorTemplate
   if (!verifiedAccount && /(^|\.)adminplus\.co\.kr$/i.test(new URL(matchedLinks[0].url).hostname)) return {reason:"AdminPlus API 미연결 여부 확인 필요"} as const;
   if (!needTemplate) return {reason:"",link:matchedLinks[0],template:undefined} as const;
   const matchedTemplates = templates.filter(a => compactVendorKey(a.vendorName) === key && a.enabled === true);
+  if (key==="망고컴퍼니") {
+    if(!verifiedAccount||new URL(matchedLinks[0].url).origin!=="https://mgb2bmall.adminplus.co.kr")return {reason:"망고컴퍼니 API 계정·공식 주소 확인 필요"} as const;
+    const existing=templates.filter(t=>compactVendorKey(t.vendorName)===key);
+    if(existing.length){
+      if(matchedTemplates.length!==1)return {reason:"망고컴퍼니 기존 양식 비활성 또는 중복 확인 필요"} as const;
+      const t=matchedTemplates[0];
+      if(t.startRow!==2||JSON.stringify(t.headerRows)!==JSON.stringify([mangoHeaders])||!t.columns||
+         Object.entries(mangoCols).some(([k,v])=>(t.columns[k]||"")!==v)||Object.keys(t.columns).some(k=>!(k in mangoCols)&&t.columns[k]))
+        return {reason:"망고컴퍼니 기존 양식과 공식 12열 불일치 · 확인 필요"} as const;
+    }
+    const template={id:mangoId,vendorName:vendor,enabled:true,startRow:2,headerRows:[mangoHeaders.slice()],columns:{...mangoCols}};
+    return {reason:"",link:matchedLinks[0],template} as const;
+  }
   if (matchedTemplates.length !== 1) return {reason:"업체 전용 발주양식 확인 필요"} as const;
   const t = matchedTemplates[0];
   // The legacy Shinsun template feeds the market option ID into the supplier option column.

@@ -92,5 +92,32 @@ async function mockGenerate({failBlob=false,failAck=false,change=false,partial=f
   });
   check('unmapped sibling on different box holds order',()=>assert(classifier([order,{...order,id:'b',shipmentBoxId:'98765',optionId:'556'}],context,'purchase')[0].reason));
   check('date reset effect follows state initialization',()=>assert(app.indexOf('useEffect(()=>{clearOrderList513()')>app.indexOf('const [orderApiFilter,')));
+
+  const resolve=evaluate(app.slice(app.indexOf('function resolve5141('),app.indexOf('  async function compactReadOrders512('))+'\nmodule.exports=compactIdentity515;');
+  const master={productId:"012",stockId:"034",optionId:"056",optionCode:""};
+  const make=(rows=[master],ds=["토스 상품목록 1페이지","토스 상품상세 productId=012","토스 옵션목록 productId=012"])=>({ok:true,summary:{rows,options:rows.length,diagnostics:ds.map(step=>({step,status:"정상"}))}});
+  const raw={tossProductId:"012",tossStockId:"034"}, order515={raw,optionId:"034"};
+  check("exact ID bridge without text code",()=>assert.equal(resolve(order515,make()).optionId,"056"));
+  check("stock mismatch held",()=>assert(resolve({...order515,raw:{...raw,tossStockId:"035"}},make()).why));
+  check("missing product and code held",()=>assert(resolve({...order515,raw:{tossStockId:"034"}},make()).why));
+  check("duplicate identity held",()=>assert(resolve(order515,make([master,master])).why));
+  check("partial detail held",()=>assert(resolve(order515,make([master],["토스 상품목록 1페이지"])).why));
+  check("explicit option conflict held",()=>assert(resolve({...order515,optionId:"099"},make()).why));
+  check("numeric identifier held",()=>assert(resolve(order515,make([{...master,stockId:34}])).why));
+  check("failed API response held",()=>assert(resolve(order515,{...make(),ok:false}).why));
+  check("other product detail independent",()=>{const input=make();input.summary.diagnostics.push({step:"토스 상품상세 productId=0123",status:"오류"});assert.equal(resolve(order515,input).optionId,"056")});
+  const mango="망고컴퍼니",ml={vendorName:mango,url:"https://mgb2bmall.adminplus.co.kr/partner/",enabled:true};
+  const mr=(tpl=[],url=ml.url,api=true)=>u.compactManualRoute(mango,[{vendorName:mango}],[],[{...ml,url}],tpl,true,api);
+  const mt=mr().template;
+  const pick=(name)=>{const i=app.indexOf("function "+name+"(");assert(i>=0);return app.slice(i,app.indexOf("\n}",i)+2)};
+  const write=evaluate(["columnToIndex","maxColumnFromLetters","templateForVendor","valueByPurchaseField","purchaseRowsToTemplate"].map(pick).join("\n")+"\nmodule.exports=purchaseRowsToTemplate;",{text:v=>String(v||"").trim(),DEFAULT_BUSINESS_INFO:{name:"테스트",phone:"00000000000"}});
+  const mp={vendorName:mango,vendorProductName:"테스트 1kg",purchaseQty:2,receiverName:"테스트",receiverPhone:"01000000000",address:"테스트 주소",zip:"01234",memo:"문앞",orderNo:"DO_NOT_EXPORT"};
+  const makeM=(row=mp)=>u.compactMangoSheet(mt,write([row],[mt]),Date.parse("2027-01-01T15:00:00Z"));
+  check("Mango official headers and KST, numeric qty, leading zero, no order ID",()=>{
+    const out=makeM();assert.equal(out.name,"ssssjang_20241127_10_d888");
+    assert.deepEqual(JSON.parse(JSON.stringify(out.rows)),[["상호명","상호 연락처","주문상품명(옵션포함)","수량","수령인","수령인 휴대전화","수령인 주소","수령인 우편번호","배송메세지","발주일","택배사","운송장번호"],["테스트","00000000000","테스트 1kg",2,"테스트","01000000000","테스트 주소","01234","문앞","2027-01-02","",""]])});
+  check("Mango disabled, duplicate and conflicting templates held",()=>{assert(mr([{...mt,enabled:false}]).reason);assert(mr([mt,mt]).reason);assert(mr([{...mt,columns:{...mt.columns,orderNo:"J"}}]).reason);assert(!mr([mt]).reason)});
+  check("Mango exact domain and account required",()=>{assert(mr([],"https://other.adminplus.co.kr").reason);assert(mr([],ml.url,false).reason)});
+  check("Mango missing product, bad zip or qty held before reservation",()=>{for(const change of [{zip:"1234"},{vendorProductName:""},{purchaseQty:0}])assert.throws(()=>makeM({...mp,...change}))});
   console.log(`Verified ${count} compact cases. All transactions mocked; no external network or merchant writes.`);
 })().catch(e=>{console.error(e);process.exitCode=1;});

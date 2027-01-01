@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import "./style.css";
 import "./components/compactManualOps.css";
-import {compactText,compactVendorKey,compactMarketOrderKey,compactHistoryMatches,compactOrderIdentity,compactAckUnit,compactManualRoute,compactExactMapping,compactCompleteUnits,compactValidQty,compactLiveResult,compactReadJournal,compactRemember} from "./utils/compactManualOps";
+import {compactText,compactVendorKey,compactMarketOrderKey,compactHistoryMatches,compactOrderIdentity,compactAckUnit,compactManualRoute,compactMangoSheet,compactExactMapping,compactCompleteUnits,compactValidQty,compactLiveResult,compactReadJournal,compactRemember} from "./utils/compactManualOps";
 import {
   downloadExcelFile,
   makeExcelBlob,
@@ -17438,6 +17438,40 @@ function resolve5141(row:OrderRow,masters:TossOptionIdRow[]){
   if(current&&current!==stock&&current!==optionId&&stock)return fail("토스 주문 옵션과 재고 ID 불일치");
   return {optionId,why:""};
 }
+  // Read-only compact lookup. Keep the server's ID rows separate from the editable option-code list.
+  function compactIdentity515(row:OrderRow,result:ApiResult){
+    const summary=result?.summary as any;
+    const records=summary?.rows;
+    const hold=(why:string)=>({optionId:"",why});
+    if(result?.ok!==true||!Array.isArray(records)||records.length!==summary.options||!records.length||!Array.isArray(summary.diagnostics))
+      return hold("토스 옵션 조회 불완전 · 다시 조회하세요");
+    const digits=(value:unknown)=>typeof value==="string"&&/^\d+$/.test(value.trim())?value.trim():"";
+    const product=digits(row.raw?.tossProductId||row.raw?.productId);
+    const stock=digits(row.raw?.tossStockId||row.raw?.stockId);
+    const ids=" · 상품 "+(product||"미제공")+" / 재고 "+(stock||"미제공");
+    const ds=summary.diagnostics;
+    if(!ds.some((d:any)=>d?.step?.startsWith("토스 상품목록 ")&&d.status==="정상")||
+       ds.some((d:any)=>d?.step?.startsWith("토스 상품목록 ")&&d.status!=="정상"))
+      return hold("토스 상품목록 조회 불완전"+ids);
+    if(records.some((r:any)=>!r||!digits(r.optionId)||[r.stockId,r.productId].some(v=>v!=null&&v!==""&&!digits(v))))
+      return hold("토스 옵션 식별값 형식 확인 필요");
+    const found=resolve5141(row,records);
+    if(found.why){
+      const cause=product&&!records.some((r:any)=>r.productId===product)?"상품 ID 없음":
+        stock&&!records.some((r:any)=>r.stockId===stock)?"재고 ID 없음":"ID 조합 확인";
+      return hold(found.why+ids+" · "+cause);
+    }
+    const m=records.find((r:any)=>r.optionId===found.optionId);
+    const pid=digits(m?.productId);
+    if(!pid||(!product&&!stock)||(!stock&&!digits(row.optionId)))return hold("토스 상품·재고 대조 정보 부족"+ids);
+    const detail="토스 상품상세 productId="+pid, items="토스 옵션목록 productId="+pid;
+    const relevant=ds.filter((d:any)=>d?.step===detail||d?.step===items||d?.step?.startsWith(items+" page="));
+    if(!relevant.some((d:any)=>d.step===detail)||!relevant.some((d:any)=>d.step===items)||relevant.some((d:any)=>d.status!=="정상"))
+      return hold("토스 상품 상세·옵션 조회 불완전"+ids);
+    if(!String(m.optionCode||m.itemName||m.managementCode||"").trim()&&(!product||!stock||m.stockId!==stock||m.productId!==product))
+      return hold("토스 코드 없는 옵션은 상품·재고 ID 모두 필요"+ids);
+    return found;
+  }
   async function compactReadOrders512(mode:"purchase"|"invoice") {
     const results=await Promise.all((["쿠팡","토스"] as Channel[]).map(async channel=>{
       const query=orderQueryForChannel(channel,mode);
@@ -17448,11 +17482,10 @@ function resolve5141(row:OrderRow,masters:TossOptionIdRow[]){
     setApiDiagnosticRows(results.flatMap(r=>r.diagnostics));
     let rows=results.flatMap(r=>r.rows);
     if(rows.some(r=>r.channel==="토스")){
-      const masters=await fetchTossOptionMastersFromApi(false);
-      if(!masters.length)throw Error("토스 실제 옵션ID 확인 실패");
+      const liveOptions=await callApi("/api/integrations/toss/products/options-sync",{manual:true,limit:50,maxPages:20});
       rows=rows.map(row=>{
         if(row.channel!=="토스")return row;
-        const resolved=resolve5141(row,masters);
+        const resolved=compactIdentity515(row,liveOptions);
         return {...row,optionId:resolved.optionId,diagnostic5141:resolved.why};
       });
     }
@@ -17475,7 +17508,7 @@ function resolve5141(row:OrderRow,masters:TossOptionIdRow[]){
       if(linked.length&&!api514||api514&&(linked.some(l=>l.accountId!==api514)||rules.some(l=>l.accountId&&l.accountId!==api514)))return held("API 계정·상품 연결 확인 필요");
       const route=compactManualRoute(vendor,ctx.accounts,ctx.rules,ctx.links,ctx.templates,mode==="purchase",!!api514);
       if(route.reason||!route.link){
-        if(api514&&route.reason==="업체 전용 발주양식 확인 필요")return held("API 수동 엑셀용 활성 양식 "+ctx.templates.filter(t=>t.enabled&&compactVendorKey(t.vendorName)===compactVendorKey(vendor)).length+"개 · 업체별 양식에서 1개 확인 필요 (자동발주 상태 별도)");
+        if(api514&&route.reason==="업체 전용 발주양식 확인 필요")return held("API 수동 엑셀용 활성 양식 "+ctx.templates.filter(t=>t.enabled&&compactVendorKey(t.vendorName)===compactVendorKey(vendor)).length+"개 · 매핑관리 → 업체별 양식 → 업체 엑셀 추가에서 공식 양식 1개만 활성화 후 서버 저장 (자동발주 별도)");
         return held(route.reason||"업체 확인 필요");
       }
       if(mode==="purchase"){
@@ -17586,7 +17619,9 @@ function resolve5141(row:OrderRow,masters:TossOptionIdRow[]){
       if(purchases.some(p=>p.vendorName!==purchases[0].vendorName))throw Error("업체명 통합 확인 필요");
       const timestamp=new Date().toISOString().replace(/[-:TZ.]/g,"");
       const filename=`${safeFileName(vendor)}_발주_${timestamp}.xlsx`;
-      const blob=await createXlsxBlob([{name:vendor,rows:purchaseRowsToTemplate(purchases,[template])}]);
+      const matrix=purchaseRowsToTemplate(purchases,[template]);
+      const sheet=compactVendorKey(vendor)==="망고컴퍼니"?compactMangoSheet(template,matrix):{name:vendor,rows:matrix};
+      const blob=await createXlsxBlob([sheet]);
       if(!blob.size)throw Error("엑셀 생성 실패");
       // Reserve on this browser before presenting/downloading file. No credentials or addresses in journal.
       const keys=Array.from(new Set(source.map(r=>"P"+compactMarketOrderKey(r))));
