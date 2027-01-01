@@ -178,7 +178,7 @@ async function mockGenerate({failBlob=false,failAck=false,change=false,partial=f
     assert(czroute({...cz,headerRows:[[...header518].reverse()]}).reason);assert(czroute(cz,link).reason);assert(czroute({...cz,startRow:3}).reason);assert(czroute({...cz,enabled:false}).reason);assert(route([],[],[czlink],[cz,cz]).reason);
   });
   check('518 column conflict and optional settings',()=>{
-    assert(czroute({...cz,columns:{...cz.columns,receiverPhone:'E'}}).reason);assert(czroute({...cz,columns:{...cz.columns,optionId:'N'}}).reason);
+    assert.equal(czroute({...cz,columns:{...cz.columns,receiverPhone:'E'}}).template.columns.receiverPhone,'G');assert(czroute({...cz,columns:{...cz.columns,optionId:'N'}}).reason);
     const r=czroute({...cz,columns:{...cz.columns,cost:'K',vendorCode:'N'}});assert.equal(r.template.columns.cost,'K');assert.equal(r.template.columns.vendorCode,'N');
   });
   const changed519=fields=>({...cz,columns:{...cz.columns,...fields}});
@@ -196,8 +196,46 @@ async function mockGenerate({failBlob=false,failAck=false,change=false,partial=f
     data.forEach((p,i)=>{const r=out[i+1];assert.deepEqual(r.slice(0,3),[p.orderNo,p.vendorProductName,1]);assert.deepEqual(r.slice(7,10),[p.zip,p.address,p.memo]);assert(r.slice(10).every(x=>x===""));});
   });
   check("519 invalid column and unrelated conflicts remain blocked",()=>{
-    for(const fields of [{zip:"Z"},{zip:8},{zip:"I",receiverPhone:"H"},{zip:"I",vendorCode:"J"},{zip:"I",senderZip:"H"}])assert(czroute(changed519(fields)).reason);
+    for(const fields of [{zip:"Z"},{zip:8},{zip:"I",receiverPhone:"X"},{zip:"I",vendorCode:"J"},{zip:"I",senderZip:"H"}])assert(czroute(changed519(fields)).reason);
     const t=changed519({zip:"I"});assert(czroute(t,link).reason);assert(czroute({...t,headerRows:[header518.map((v,i)=>i===7?"other":v)]}).reason);
+  });
+  const sender520={name:"테스트",phone:"00000000000"};
+  const stale520=changed519({zip:"I",address:"J",memo:"K",senderName:"J",senderPhone:"D",receiverName:"D",receiverPhone:"E",cost:"K"});
+  const orders520=[1,2].map(n=>({...order,...ts,orderNo:"000"+n,orderProductId:"100"+n,optionId:"500"+n,qty:1,zip:"0123"+n,memo:"memo"+n,address:"address"+n}));
+  const ctx520={...context,links:[czlink],templates:[stale520],maps:orders520.map((r,i)=>({...map,channel:r.channel,optionId:r.optionId,vendorProductName:"300g x "+(i+1)}))};
+  const run520=evaluate(app.slice(app.indexOf("  function compactClassify512("),app.indexOf("  async function compactLoad512("))+"\nmodule.exports=compactClassify512;",{
+    ...u,localStorage:newStore(),settingsKey:"test",isMappingComplete:()=>true,isPaymentStatus:()=>true,orderTrackingText:()=>"",
+    purchaseRowsToTemplate:write,DEFAULT_BUSINESS_INFO:sender520,validatePurchasePreflight:()=>[],
+    buildPurchaseRows:evaluate(pick("buildPurchaseRows")+"\nmodule.exports=buildPurchaseRows;",{buildMappingMap:x=>x,findMappingForOrder:(r,m)=>m[0],displayOrderOptionKey:r=>r.optionId})
+  });
+  check("520 real desktop writer and compact classifier agree on both Toss packs, no saved edits",()=>{
+    const before=JSON.stringify(ctx520);
+    const cs=run520(orders520,ctx520,"purchase");assert.equal(cs.length,2);
+    for(const [i,c] of cs.entries()){
+      assert.equal(c.reason,"");
+      const matrix=write([c.purchase],[c.template]);
+      const desktop=write([c.purchase],[{...cz,columns:{...u.choigozipColumns518,vendorCode:""}}]);
+      assert.deepEqual(matrix,desktop);assert.equal(matrix[1][1],"300g x "+(i+1));assert.equal(matrix[1][2],1);
+      assert.deepEqual(matrix[1].slice(3,5),[sender520.name,sender520.phone]);
+    }
+    assert.equal(JSON.stringify(ctx520),before);
+  });
+  check("520 all 15 output positions verified before download",()=>{
+    const c=run520(orders520,ctx520,"purchase")[0],cols=c.template.columns;
+    const cells=write([c.purchase],[c.template])[1];
+    for(let i=0;i<15;i++){const bad=cells.slice();bad[i]="wrong";assert(u.choigozipIssues520(bad,c.row,c.mapping,cols,sender520));}
+    assert(u.choigozipIssues520(cells.slice(1),c.row,c.mapping,cols,sender520));
+  });
+  check("520 multiple invalid fields reported together and invalid zip held",()=>{
+    const r=run520([{...orders520[0],zip:"1234"}],ctx520,"purchase")[0];assert.match(r.reason,/H열/);
+    const reason=czroute(changed519({senderZip:"I",optionId:"O",vendorCode:"C"})).reason;
+    for(const term of ["I열","O열","N열"])assert(reason.includes(term));
+  });
+  check("520 optional code and cost checked when configured, wrong headers held",()=>{
+    const configured={...ctx520,templates:[changed519({vendorCode:"N",cost:"K"})]};
+    const bad={...configured,maps:configured.maps.map(m=>({...m,vendorCode:"",cost:0}))};
+    const reason=run520(orders520,bad,"purchase")[0].reason;assert(reason.includes("N열")&&reason.includes("K열"));
+    for(let j=0;j<15;j++)assert(czroute({...stale520,headerRows:[header518.map((s,i)=>j===i?"wrong":s)]}).reason);
   });
   console.log(`Verified ${count} compact cases. All transactions mocked; no external network or merchant writes.`);
 })().catch(e=>{console.error(e);process.exitCode=1;});

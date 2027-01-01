@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import "./style.css";
 import "./components/compactManualOps.css";
-import {compactText,compactVendorKey,compactMarketOrderKey,compactHistoryMatches,compactOrderIdentity,compactAckUnit,compactManualRoute,compactMangoSheet,compactExactMapping,compactCompleteUnits,compactValidQty,compactLiveResult,compactReadJournal,compactRemember} from "./utils/compactManualOps";
+import {choigozipHeader518,choigozipColumns518,choigozipIssues520,compactText,compactVendorKey,compactMarketOrderKey,compactHistoryMatches,compactOrderIdentity,compactAckUnit,compactManualRoute,compactMangoSheet,compactExactMapping,compactCompleteUnits,compactValidQty,compactLiveResult,compactReadJournal,compactRemember} from "./utils/compactManualOps";
 import {
   downloadExcelFile,
   makeExcelBlob,
@@ -3072,42 +3072,7 @@ const DEFAULT_PURCHASE_TEMPLATES: PurchaseTemplateSetting[] = [
       orderNo: "M",
     },
   ),
-  purchaseTemplate(
-    "최고집",
-    [
-      [
-        "업체주문번호",
-        "품목명",
-        "수량",
-        "주문자성명",
-        "주문자전화번호",
-        "받는분성명",
-        "받는분전화번호",
-        "받는분우편번호",
-        "받는분주소(전체, 분할)",
-        "배송메세지1",
-        "공급가",
-        "택배사",
-        "송장번호",
-        "코드",
-        "고객주문번호",
-      ],
-    ],
-    {
-      orderNo: "A",
-      vendorProductName: "B",
-      purchaseQty: "C",
-      senderName: "D",
-      senderPhone: "E",
-      receiverName: "F",
-      receiverPhone: "G",
-      zip: "H",
-      address: "I",
-      memo: "J",
-      cost: "K",
-      vendorCode: "N",
-    },
-  ),
+  purchaseTemplate("최고집", [[...choigozipHeader518]], {...choigozipColumns518}),
   purchaseTemplate(
     "과일 방앗간",
     [
@@ -17418,7 +17383,7 @@ ${summaryRows.join("\n")}
     let mapped: ApiResult = saved;
     try { mapped = await callApi(`/api/operation/mappings/load?settingsKey=${encodeURIComponent(settingsKey)}`); } catch(e) { if(!isHttp404(e))throw e; }
     if(mapped.ok!==true||!Array.isArray(mapped.data?.mappings)||!mapped.data.mappings.length)throw Error("서버 확정 매핑 확인 실패");
-    return {maps:mapped.data.mappings,accounts,rules:d.adminplusAutomation.accountRules,links:d.b2bVendorLinks,templates:d.purchaseTemplates,apiLinks:d.adminplusProductLinks,apiHistory:d.adminplusPurchaseHistory,history:[...purchaseHistory,...(d.purchaseHistory||[]),...d.adminplusPurchaseHistory]};
+    return {maps:mapped.data.mappings,accounts,rules:d.adminplusAutomation.accountRules,links:d.b2bVendorLinks,templates:normalizePurchaseTemplates(d.purchaseTemplates),apiLinks:d.adminplusProductLinks,apiHistory:d.adminplusPurchaseHistory,history:[...purchaseHistory,...(d.purchaseHistory||[]),...d.adminplusPurchaseHistory]};
   }
 function resolve5141(row:OrderRow,masters:TossOptionIdRow[]){
   const id=(v:unknown)=>typeof v==="string"?v.trim():"";
@@ -17533,13 +17498,19 @@ function resolve5141(row:OrderRow,masters:TossOptionIdRow[]){
         if(!row.receiverName||!row.receiverPhone||!row.address)return held("배송 필수정보 확인 필요");
         if(!route.template)return held("도매처 전용 양식 확인 필요");
         const cols=route.template.columns;
-        if(cols.vendorProductName&&!compactText(mapping.vendorProductName))return held("도매 품목명 확인 필요");
-        if(cols.vendorCode&&!compactText(mapping.vendorCode))return held("도매상품코드 확인 필요 · "+cols.vendorCode+"열");
-        if(compactVendorKey(vendor)==="최고집"&&cols.zip==="H"&&!/^\d{5}$/.test(String(row.zip)))return held("받는분 우편번호 5자리 확인 필요 · H열");
-        if(cols.zip&&!compactText(row.zip))return held("배송 우편번호 확인 필요 · "+cols.zip+"열");
-        if(cols.cost&&!(Number.isFinite(mapping.cost)&&mapping.cost>0))return held("공급가 확인 필요 · "+cols.cost+"열");
         const p=buildPurchaseRows([row],[mapping])[0];
-        if(validatePurchasePreflight([p],[row],[]).some(i=>i.level==="차단"))return held("발주 사전검사 차단");
+        const issues=validatePurchasePreflight([p],[row],[]).filter(i=>i.level==="차단").map(i=>i.item);
+        if(compactVendorKey(vendor)==="최고집"&&route.template.headerRows[0]?.length===15){
+          const sheet=purchaseRowsToTemplate([p],[{...route.template,vendorName:p.vendorName}]);
+          const problem=choigozipIssues520(sheet[1],row,mapping,cols,DEFAULT_BUSINESS_INFO);
+          if(problem)issues.push(problem);
+        }else{
+          if(cols.vendorProductName&&!compactText(mapping.vendorProductName))issues.push("도매 품목명 확인 필요");
+          if(cols.vendorCode&&!compactText(mapping.vendorCode))issues.push("도매상품코드 확인 필요 · "+cols.vendorCode+"열");
+          if(cols.zip&&!compactText(row.zip))issues.push("배송 우편번호 확인 필요 · "+cols.zip+"열");
+          if(cols.cost&&!(Number.isFinite(mapping.cost)&&mapping.cost>0))issues.push("공급가 확인 필요 · "+cols.cost+"열");
+        }
+        if(issues.length)return held(issues.join(" · "));
         return {row,vendor,api514,reason:"",mapping,link:route.link,template:route.template,purchase:p};
       }
       if(ctx.apiHistory.some(h=>compactHistoryMatches(row,h)))return held("API 기존 발주이력 있음");
@@ -17648,14 +17619,11 @@ function resolve5141(row:OrderRow,masters:TossOptionIdRow[]){
       const filename=`${safeFileName(vendor)}_발주_${timestamp}.xlsx`;
       const matrix=purchaseRowsToTemplate(purchases,[template]);
       if(compactVendorKey(vendor)==="최고집"&&template.headerRows[0]?.length===15){
-        if(matrix.length!==purchases.length+1||matrix.slice(1).some((r,i)=>{
-          const p=purchases[i];
-          return r.length!==15||r[0]!==source[i].orderNo||!compactText(r[1])||r[1]!==chosen[i].mapping?.vendorProductName||
-            !compactValidQty(r[2])||r[2]!==source[i].qty*chosen[i].mapping!.baseQty||
-            ![3,4,5,6,7,8].every(j=>compactText(r[j]))||!/^\d{5}$/.test(String(r[7]))||
-            r[5]!==source[i].receiverName||r[6]!==source[i].receiverPhone||r[7]!==source[i].zip||r[8]!==source[i].address||r[9]!==p.memo||
-            [11,12,14].some(j=>r[j]!=="")||(template.columns.vendorCode&&r[13]!==p.vendorCode);
-        }))throw Error("최고집 발주파일의 품목·수량·배송정보 확인 필요");
+        if(matrix.length!==purchases.length+1)throw Error("최고집 발주 행 수 확인 필요");
+        matrix.slice(1).forEach((cells,i)=>{
+          const problem=choigozipIssues520(cells,source[i],chosen[i].mapping!,template.columns,DEFAULT_BUSINESS_INFO);
+          if(problem)throw Error(problem);
+        });
       }
       const sheet=compactVendorKey(vendor)==="망고컴퍼니"?compactMangoSheet(template,matrix):{name:vendor,rows:matrix};
       const blob=await createXlsxBlob([sheet]);

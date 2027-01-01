@@ -51,32 +51,48 @@ export function compactMangoSheet(template:{id:string;vendorName:string},rows:Ar
   })]};
 }
 // Only the exact historical Choigozip layout. Never persist derived columns.
-const choigozipHeader518=["업체주문번호","품목명","수량","주문자성명","주문자전화번호","받는분성명","받는분전화번호","받는분우편번호","받는분주소(전체, 분할)","배송메세지1","공급가","택배사","송장번호","코드","고객주문번호"];
-const choigozipColumns518:Record<string,string>={orderNo:"A",vendorProductName:"B",purchaseQty:"C",senderName:"D",senderPhone:"E",receiverName:"F",receiverPhone:"G",zip:"H",address:"I",memo:"J",cost:"K",vendorCode:"N"};
+export const choigozipHeader518=["업체주문번호","품목명","수량","주문자성명","주문자전화번호","받는분성명","받는분전화번호","받는분우편번호","받는분주소(전체, 분할)","배송메세지1","공급가","택배사","송장번호","코드","고객주문번호"];
+export const choigozipColumns518:Record<string,string>={orderNo:"A",vendorProductName:"B",purchaseQty:"C",senderName:"D",senderPhone:"E",receiverName:"F",receiverPhone:"G",zip:"H",address:"I",memo:"J",cost:"K",vendorCode:"N"};
 function choigozip518<T extends VendorTemplate>(t:T,url:string){
   const hdr=t.headerRows[0];
   if(new URL(url).origin!=="https://partner.choigozip.co.kr"||t.startRow!==2||t.headerRows.length!==1||!Array.isArray(hdr)||hdr.length!==15||
     !choigozipHeader518.every((x,i)=>compactText(hdr[i]).replace(/\s/g,"")===x.replace(/\s/g,"")))return {reason:"최고집 주소 또는 발주양식 확인 필요 · 첫 행 A~O 15열, 입력 시작 2행"} as const;
-  const columns={...t.columns};
-  for(const [key,raw] of Object.entries(columns)){
-    if(raw!=null&&typeof raw!=="string")return {reason:"최고집 열 설정 형식 확인 필요"} as const;
+  // Reuse the desktop layout atomically. Never copy stale destinations into the sheet.
+  const columns:Record<string,string>={};
+  const issues:string[]=[];
+  const extra:Record<string,string>={channel:"채널",optionId:"옵션ID",senderZip:"발송인 우편번호",senderAddress:"발송인 주소",senderAddress2:"발송인 상세주소"};
+  for(const [key,raw] of Object.entries(t.columns)){
     const col=compactText(raw).toUpperCase();
-    // For this exact 15-header layout only, rebuild delivery columns on the copy.
-    if(["zip","address","memo"].includes(key)&&/^[A-O]$/.test(col)){
-      columns[key]=choigozipColumns518[key];
-      continue;
+    if(raw!=null && (typeof raw!=="string" || (col && !/^[A-O]$/.test(col)))){
+      issues.push(Object.hasOwn(choigozipColumns518,key)?choigozipHeader518[choigozipColumns518[key].charCodeAt(0)-65]+" 열 문자 오류":"추가 열 문자 오류");
+    }else if(col&&!Object.hasOwn(choigozipColumns518,key)){
+      issues.push((Object.hasOwn(extra,key)?extra[key]:"추가 항목")+" "+col+"열");
+    }else if(col&&(key==="cost"||key==="vendorCode")&&col!==choigozipColumns518[key]){
+      issues.push(key==="cost"?"공급가 K열":"상품코드 N열");
     }
-    if(col&&(!Object.hasOwn(choigozipColumns518,key)||choigozipColumns518[key]!==col)){
-      const expected=choigozipColumns518[key];
-      const field=expected?choigozipHeader518[expected.charCodeAt(0)-65]+" "+expected+"열":"추가 열";
-      return {reason:"최고집 "+field+" 설정 충돌 · 업체별 양식에서 확인"} as const;
-    }
-    columns[key]=col;
   }
-  for(const [k,v] of Object.entries(choigozipColumns518)){
-    if(k!=="cost"&&k!=="vendorCode")columns[k]=v;
+  if(issues.length)return {reason:"최고집 양식 확인 · "+issues.join(", ")} as const;
+  for(const [key,letter] of Object.entries(choigozipColumns518)){
+    const optional=key==="cost"||key==="vendorCode";
+    columns[key]=optional&&!compactText(t.columns[key])?"":letter;
   }
   return {reason:"",template:{...t,columns}} as const;
+}
+
+type SheetOrder520={orderNo:string;receiverName:string;receiverPhone:string;address:string;zip:string;memo?:string;qty:number};
+type SheetMap520={vendorProductName:string;baseQty:number;cost?:number;vendorCode?:string};
+export function choigozipIssues520(cells:unknown[],row:SheetOrder520,map:SheetMap520,cols:Record<string,string>,sender:{name:string;phone:string}){
+  if(!Array.isArray(cells)||cells.length!==15)return "최고집 발주 파일 15열 확인 필요";
+  const expected=[row.orderNo,map.vendorProductName,row.qty*map.baseQty,sender.name,sender.phone,
+    row.receiverName,row.receiverPhone,row.zip,row.address,row.memo??"",cols.cost?map.cost:"","","",cols.vendorCode?map.vendorCode:"",""];
+  const bad:string[]=[];
+  expected.forEach((value,i)=>{
+    const actual=i===9?(cells[i]??""):cells[i];
+    if(actual!==value||(i<9&&i!==2&&!compactText(value))||(i===2&&!compactValidQty(Number(value)))||
+      (i===7&&!/^\d{5}$/.test(String(value)))||(i===10&&cols.cost&&!(Number.isFinite(map.cost)&&Number(map.cost)>0))||
+      (i===13&&cols.vendorCode&&!compactText(value)))bad.push(choigozipHeader518[i]+" "+String.fromCharCode(65+i)+"열");
+  });
+  return bad.length?"최고집 출력 확인 · "+bad.join(", "):"";
 }
 export function compactManualRoute<L extends VendorLink,T extends VendorTemplate>(vendor: string, accounts: VendorName[], rules: VendorName[], links: L[], templates: T[], needTemplate = true, verifiedAccount = false) {
   const key = compactVendorKey(vendor);
