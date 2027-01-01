@@ -50,6 +50,29 @@ export function compactMangoSheet(template:{id:string;vendorName:string},rows:Ar
     return [...r.slice(0,9),day,"",""];
   })]};
 }
+// Only the exact historical Choigozip layout. Never persist derived columns.
+const choigozipHeader518=["업체주문번호","품목명","수량","주문자성명","주문자전화번호","받는분성명","받는분전화번호","받는분우편번호","받는분주소(전체, 분할)","배송메세지1","공급가","택배사","송장번호","코드","고객주문번호"];
+const choigozipColumns518:Record<string,string>={orderNo:"A",vendorProductName:"B",purchaseQty:"C",senderName:"D",senderPhone:"E",receiverName:"F",receiverPhone:"G",zip:"H",address:"I",memo:"J",cost:"K",vendorCode:"N"};
+function choigozip518<T extends VendorTemplate>(t:T,url:string){
+  const hdr=t.headerRows[0];
+  if(new URL(url).origin!=="https://partner.choigozip.co.kr"||t.startRow!==2||t.headerRows.length!==1||!Array.isArray(hdr)||hdr.length!==15||
+    !choigozipHeader518.every((x,i)=>compactText(hdr[i]).replace(/\s/g,"")===x.replace(/\s/g,"")))return {reason:"최고집 주소 또는 발주양식 확인 필요 · 첫 행 A~O 15열, 입력 시작 2행"} as const;
+  const columns={...t.columns};
+  for(const [key,raw] of Object.entries(columns)){
+    if(raw!=null&&typeof raw!=="string")return {reason:"최고집 열 설정 형식 확인 필요"} as const;
+    const col=compactText(raw).toUpperCase();
+    if(col&&(!Object.hasOwn(choigozipColumns518,key)||choigozipColumns518[key]!==col)){
+      const expected=choigozipColumns518[key];
+      const field=expected?choigozipHeader518[expected.charCodeAt(0)-65]+" "+expected+"열":"추가 열";
+      return {reason:"최고집 "+field+" 설정 충돌 · 업체별 양식에서 확인"} as const;
+    }
+    columns[key]=col;
+  }
+  for(const [k,v] of Object.entries(choigozipColumns518)){
+    if(k!=="cost"&&k!=="vendorCode")columns[k]=v;
+  }
+  return {reason:"",template:{...t,columns}} as const;
+}
 export function compactManualRoute<L extends VendorLink,T extends VendorTemplate>(vendor: string, accounts: VendorName[], rules: VendorName[], links: L[], templates: T[], needTemplate = true, verifiedAccount = false) {
   const key = compactVendorKey(vendor);
   if (!key) return {reason:"업체 미확인"} as const;
@@ -79,8 +102,18 @@ export function compactManualRoute<L extends VendorLink,T extends VendorTemplate
   // The legacy Shinsun template feeds the market option ID into the supplier option column.
   if (key === "신선천재") return {reason:"도매 옵션번호 양식 검증 필요"} as const;
   if (!Array.isArray(t.headerRows) || !t.headerRows.length || !Number.isSafeInteger(t.startRow) || t.startRow <= t.headerRows.length || !t.columns) return {reason:"양식 구조 확인 필요"} as const;
-  const cols = Object.values(t.columns).filter(Boolean).map(x => x.toUpperCase());
-  if (cols.some(x => !/^[A-Z]{1,3}$/.test(x)) || new Set(cols).size !== cols.length || !["orderNo","purchaseQty","receiverName","receiverPhone","address"].every(k=>Boolean(t.columns[k])) || !(t.columns.vendorCode||t.columns.vendorProductName)) return {reason:"양식 필수 열 확인 필요"} as const;
+  if(key==="최고집"&&(new URL(matchedLinks[0].url).hostname==="partner.choigozip.co.kr"||t.headerRows[0]?.length===15)){
+    const result=choigozip518(t,matchedLinks[0].url);
+    if(!result.template)return {reason:result.reason} as const;
+    return {reason:"",link:matchedLinks[0],template:result.template} as const;
+  }
+  const cols = Object.values(t.columns).filter(Boolean).map(x => compactText(x).toUpperCase());
+  if(cols.some(x=>!/^[A-Z]{1,3}$/.test(x)))return {reason:"발주 양식 열 문자 오류"} as const;
+  const dup=cols.find((x,i)=>cols.indexOf(x)!==i);
+  if(dup)return {reason:"발주 양식 "+dup+"열 중복 지정"} as const;
+  const missing=Object.entries({orderNo:"주문번호",purchaseQty:"수량",receiverName:"수령인",receiverPhone:"수령인 전화",address:"주소"}).filter(([k])=>!t.columns[k]).map(([,v])=>v);
+  if(!t.columns.vendorCode&&!t.columns.vendorProductName)missing.push("상품코드 또는 품목명");
+  if(missing.length)return {reason:"발주 양식 미지정 · "+missing.join(", ")} as const;
   return {reason:"",link:matchedLinks[0],template:t} as const;
 }
 export function compactExactMapping<M extends {channel:string;optionId:string}>(row: CompactOrderIdentity,maps: M[]) {

@@ -164,5 +164,22 @@ async function mockGenerate({failBlob=false,failAck=false,change=false,partial=f
   check("517 null and malformed item cannot infer",()=>{for(const v of ['',null,2734897505,'invalid','2734897505x'])assert(resolve({...directRow,raw:{...directRow.raw,tossProductItemId:v}},directResult()).why)});
   check("517 stock, product, duplicates and collisions",()=>{for(const rs of [[{...directRecord,stockId:'3'}],[{...directRecord,productId:'7'}],[directRecord,directRecord],[directRecord,{...directRecord,optionId:'78',stockId:'2762970515'}]])assert(resolve(directRow,directResult(rs)).why)});
   check("517 missing order line and failed item query held",()=>{assert(resolve({...directRow,orderProductId:''},directResult()).why);const data=directResult();data.summary.diagnostics[2].status='오류';assert(resolve(directRow,data).why)});
+
+  const header518=["업체주문번호","품목명","수량","주문자성명","주문자전화번호","받는분성명","받는분전화번호","받는분우편번호","받는분주소(전체, 분할)","배송메세지1","공급가","택배사","송장번호","코드","고객주문번호"];
+  const czlink={...link,url:'https://partner.choigozip.co.kr/'};
+  const cz={...template,headerRows:[header518],columns:{orderNo:'A',purchaseQty:'C',senderName:'D',senderPhone:'E',receiverName:'F',receiverPhone:'G',zip:'H',address:'I',memo:'J',vendorProductName:'',vendorCode:''}};
+  const czroute=(tpl=cz,l=czlink)=>route([],[],[l],[tpl]);
+  check('518 recover missing product name only for verified layout without writes',()=>{
+    const before=JSON.stringify(cz),r=czroute();assert.equal(r.reason,'');assert.equal(r.template.columns.vendorProductName,'B');assert.equal(JSON.stringify(cz),before);
+    const rows=write([{...mp,vendorName:'최고집',orderNo:'0008',vendorProductName:'test 1',purchaseQty:1},{...mp,vendorName:'최고집',orderNo:'0009',vendorProductName:'test 2',purchaseQty:2}],[r.template]);
+    assert.equal(rows.length,3);assert.equal(rows[0].length,15);assert.equal(rows[1][0],'0008');assert.equal(rows[1][1],'test 1');assert.equal(rows[2][1],'test 2');assert.equal(rows[2][2],2);assert.equal(rows[1][7],'01234');assert.equal(rows[1][11],'');assert.equal(rows[2][12],'');
+  });
+  check('518 wrong header, URL, start, disabled or duplicate blocked',()=>{
+    assert(czroute({...cz,headerRows:[[...header518].reverse()]}).reason);assert(czroute(cz,link).reason);assert(czroute({...cz,startRow:3}).reason);assert(czroute({...cz,enabled:false}).reason);assert(route([],[],[czlink],[cz,cz]).reason);
+  });
+  check('518 column conflict and optional settings',()=>{
+    assert(czroute({...cz,columns:{...cz.columns,receiverPhone:'E'}}).reason);assert(czroute({...cz,columns:{...cz.columns,optionId:'N'}}).reason);
+    const r=czroute({...cz,columns:{...cz.columns,cost:'K',vendorCode:'N'}});assert.equal(r.template.columns.cost,'K');assert.equal(r.template.columns.vendorCode,'N');
+  });
   console.log(`Verified ${count} compact cases. All transactions mocked; no external network or merchant writes.`);
 })().catch(e=>{console.error(e);process.exitCode=1;});

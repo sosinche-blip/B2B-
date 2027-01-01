@@ -1102,7 +1102,7 @@ const MAPPING_AUTO_UNLINK_REVISION = "v259-r5-3-1-auto-unlink-adminplus-match-20
 const MAPPING_IDENTITY_CHANGE_ONLY_REVISION = "v259-r5-3-2-identity-change-only-20260828";
 // v259-r5-4-price-final-change-time-20260828
 // v259-r5-5-system-stability-20260828
-const APP_VERSION = `${UI_RELEASE_REVISION} · 통합 검색 · 엑셀 · 수동 갱신 · 간편운영 V5.17`;
+const APP_VERSION = `${UI_RELEASE_REVISION} · 통합 검색 · 엑셀 · 수동 갱신 · 간편운영 V5.18`;
 // 회귀검증 호환 표식: V208 어드민플러스 다계정·자동발주·송장자동화
 const STORAGE_KEY = "b2b_operation_current_state";
 const LEGACY_STORAGE_KEYS = ["b2b_operation_v45_state"];
@@ -17533,7 +17533,10 @@ function resolve5141(row:OrderRow,masters:TossOptionIdRow[]){
         if(!row.receiverName||!row.receiverPhone||!row.address)return held("배송 필수정보 확인 필요");
         if(!route.template)return held("도매처 전용 양식 확인 필요");
         const cols=route.template.columns;
-        if((cols.vendorCode&&!mapping.vendorCode)||(cols.zip&&!row.zip)||(cols.cost&&!(Number.isFinite(mapping.cost)&&mapping.cost>0)))return held("도매코드·우편번호·원가 확인 필요");
+        if(cols.vendorProductName&&!compactText(mapping.vendorProductName))return held("도매 품목명 확인 필요");
+        if(cols.vendorCode&&!compactText(mapping.vendorCode))return held("도매상품코드 확인 필요 · "+cols.vendorCode+"열");
+        if(cols.zip&&!compactText(row.zip))return held("배송 우편번호 확인 필요 · "+cols.zip+"열");
+        if(cols.cost&&!(Number.isFinite(mapping.cost)&&mapping.cost>0))return held("공급가 확인 필요 · "+cols.cost+"열");
         const p=buildPurchaseRows([row],[mapping])[0];
         if(validatePurchasePreflight([p],[row],[]).some(i=>i.level==="차단"))return held("발주 사전검사 차단");
         return {row,vendor,api514,reason:"",mapping,link:route.link,template:route.template,purchase:p};
@@ -17643,6 +17646,16 @@ function resolve5141(row:OrderRow,masters:TossOptionIdRow[]){
       const timestamp=new Date().toISOString().replace(/[-:TZ.]/g,"");
       const filename=`${safeFileName(vendor)}_발주_${timestamp}.xlsx`;
       const matrix=purchaseRowsToTemplate(purchases,[template]);
+      if(compactVendorKey(vendor)==="최고집"&&template.headerRows[0]?.length===15){
+        if(matrix.length!==purchases.length+1||matrix.slice(1).some((r,i)=>{
+          const p=purchases[i];
+          return r.length!==15||r[0]!==source[i].orderNo||!compactText(r[1])||r[1]!==chosen[i].mapping?.vendorProductName||
+            !compactValidQty(r[2])||r[2]!==source[i].qty*chosen[i].mapping!.baseQty||
+            ![3,4,5,6,7,8].every(j=>compactText(r[j]))||!/^\d{5}$/.test(String(r[7]))||
+            r[5]!==source[i].receiverName||r[6]!==source[i].receiverPhone||r[8]!==source[i].address||
+            [11,12,14].some(j=>r[j]!=="")||(template.columns.vendorCode&&r[13]!==p.vendorCode);
+        }))throw Error("최고집 발주파일의 품목·수량·배송정보 확인 필요");
+      }
       const sheet=compactVendorKey(vendor)==="망고컴퍼니"?compactMangoSheet(template,matrix):{name:vendor,rows:matrix};
       const blob=await createXlsxBlob([sheet]);
       if(!blob.size)throw Error("엑셀 생성 실패");
