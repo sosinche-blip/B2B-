@@ -156,5 +156,13 @@ async function mockGenerate({failBlob=false,failAck=false,change=false,partial=f
     nodes516(tree,'button').find(v=>v.props.children==="로그인 업체 전체 선택").props.onClick();
     assert.equal(picks.length,1);assert.equal(picks[0],key516(valid516));
   });
+
+  const directRow={optionId:'2762970515',orderProductId:'123',raw:{tossProductId:'873697293',tossStockId:'2762970515',tossProductItemId:'2734897505'}};
+  const directRecord={productId:'873697293',optionId:'2734897505',stockId:'',optionCode:''};
+  const directResult=(rows=[directRecord])=>make(rows,['토스 상품목록 1페이지','토스 상품상세 productId=873697293','토스 옵션목록 productId=873697293']);
+  check("517 direct item ID with no catalog stock",()=>assert.equal(resolve(directRow,directResult()).optionId,'2734897505'));
+  check("517 null and malformed item cannot infer",()=>{for(const v of ['',null,2734897505,'invalid','2734897505x'])assert(resolve({...directRow,raw:{...directRow.raw,tossProductItemId:v}},directResult()).why)});
+  check("517 stock, product, duplicates and collisions",()=>{for(const rs of [[{...directRecord,stockId:'3'}],[{...directRecord,productId:'7'}],[directRecord,directRecord],[directRecord,{...directRecord,optionId:'78',stockId:'2762970515'}]])assert(resolve(directRow,directResult(rs)).why)});
+  check("517 missing order line and failed item query held",()=>{assert(resolve({...directRow,orderProductId:''},directResult()).why);const data=directResult();data.summary.diagnostics[2].status='오류';assert(resolve(directRow,data).why)});
   console.log(`Verified ${count} compact cases. All transactions mocked; no external network or merchant writes.`);
 })().catch(e=>{console.error(e);process.exitCode=1;});

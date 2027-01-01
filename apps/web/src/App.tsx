@@ -1102,7 +1102,7 @@ const MAPPING_AUTO_UNLINK_REVISION = "v259-r5-3-1-auto-unlink-adminplus-match-20
 const MAPPING_IDENTITY_CHANGE_ONLY_REVISION = "v259-r5-3-2-identity-change-only-20260828";
 // v259-r5-4-price-final-change-time-20260828
 // v259-r5-5-system-stability-20260828
-const APP_VERSION = `${UI_RELEASE_REVISION} · 통합 검색 · 엑셀 · 수동 갱신 · 간편운영 V5.16`;
+const APP_VERSION = `${UI_RELEASE_REVISION} · 통합 검색 · 엑셀 · 수동 갱신 · 간편운영 V5.17`;
 // 회귀검증 호환 표식: V208 어드민플러스 다계정·자동발주·송장자동화
 const STORAGE_KEY = "b2b_operation_current_state";
 const LEGACY_STORAGE_KEYS = ["b2b_operation_v45_state"];
@@ -17454,7 +17454,23 @@ function resolve5141(row:OrderRow,masters:TossOptionIdRow[]){
       return hold("토스 상품목록 조회 불완전"+ids);
     if(records.some((r:any)=>!r||!digits(r.optionId)||[r.stockId,r.productId].some(v=>v!=null&&v!==""&&!digits(v))))
       return hold("토스 옵션 식별값 형식 확인 필요");
-    const found=resolve5141(row,records);
+    const direct=row.raw?.tossProductItemId;
+    let found=resolve5141(row,records);
+    if(direct!=null&&direct!==""){
+      const opt=digits(direct);
+      const conflicts=(values:unknown[],id:string)=>values.some(v=>v!=null&&v!==""&&v!==id);
+      if(!opt||!product||!digits(row.orderProductId)||conflicts([row.raw?.tossProductId,row.raw?.productId],product)||
+          conflicts([row.raw?.tossStockId,row.raw?.stockId],stock)||
+          conflicts([row.raw?.orderProductId,row.raw?.tossOrderProductId],row.orderProductId)||
+          [row.optionId,row.raw?.optionId].some(v=>v&&v!==stock&&v!==opt))
+        return hold("토스 주문 식별값 불일치"+ids);
+      const matches=records.filter((r:any)=>r.optionId===opt);
+      if(matches.length!==1||matches[0].productId!==product)return hold("토스 상품·옵션 ID 누락 또는 중복"+ids);
+      const item=matches[0];
+      if((stock&&item.stockId&&item.stockId!==stock)||(stock&&records.some((r:any)=>r.stockId===stock&&r.optionId!==opt)))
+        return hold("토스 재고와 주문 옵션 충돌"+ids);
+      found={optionId:opt,why:""};
+    }
     if(found.why){
       const cause=product&&!records.some((r:any)=>r.productId===product)?"상품 ID 없음":
         stock&&!records.some((r:any)=>r.stockId===stock)?"재고 ID 없음":"ID 조합 확인";
@@ -17467,7 +17483,7 @@ function resolve5141(row:OrderRow,masters:TossOptionIdRow[]){
     const relevant=ds.filter((d:any)=>d?.step===detail||d?.step===items||d?.step?.startsWith(items+" page="));
     if(!relevant.some((d:any)=>d.step===detail)||!relevant.some((d:any)=>d.step===items)||relevant.some((d:any)=>d.status!=="정상"))
       return hold("토스 상품 상세·옵션 조회 불완전"+ids);
-    if(!String(m.optionCode||m.itemName||m.managementCode||"").trim()&&(!product||!stock||m.stockId!==stock||m.productId!==product))
+    if(!direct&&!String(m.optionCode||m.itemName||m.managementCode||"").trim()&&(!product||!stock||m.stockId!==stock||m.productId!==product))
       return hold("토스 코드 없는 옵션은 상품·재고 ID 모두 필요"+ids);
     return found;
   }
