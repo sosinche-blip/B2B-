@@ -61,6 +61,11 @@ function choigozip518<T extends VendorTemplate>(t:T,url:string){
   for(const [key,raw] of Object.entries(columns)){
     if(raw!=null&&typeof raw!=="string")return {reason:"최고집 열 설정 형식 확인 필요"} as const;
     const col=compactText(raw).toUpperCase();
+    // For this exact 15-header layout only, rebuild delivery columns on the copy.
+    if(["zip","address","memo"].includes(key)&&/^[A-O]$/.test(col)){
+      columns[key]=choigozipColumns518[key];
+      continue;
+    }
     if(col&&(!Object.hasOwn(choigozipColumns518,key)||choigozipColumns518[key]!==col)){
       const expected=choigozipColumns518[key];
       const field=expected?choigozipHeader518[expected.charCodeAt(0)-65]+" "+expected+"열":"추가 열";

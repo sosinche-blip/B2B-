@@ -181,5 +181,23 @@ async function mockGenerate({failBlob=false,failAck=false,change=false,partial=f
     assert(czroute({...cz,columns:{...cz.columns,receiverPhone:'E'}}).reason);assert(czroute({...cz,columns:{...cz.columns,optionId:'N'}}).reason);
     const r=czroute({...cz,columns:{...cz.columns,cost:'K',vendorCode:'N'}});assert.equal(r.template.columns.cost,'K');assert.equal(r.template.columns.vendorCode,'N');
   });
+  const changed519=fields=>({...cz,columns:{...cz.columns,...fields}});
+  check("519 stale delivery assignments corrected without settings changes",()=>{
+    for(const zip of "ABCDEFGHIJKLMNO"){
+      const t=changed519({zip,address:"J",memo:"K",cost:"K"}),before=JSON.stringify(t);
+      const r=czroute(t);assert.equal(r.reason,"");assert.equal(JSON.stringify(t),before);
+      const {columns:c}=r.template;assert.deepEqual([c.zip,c.address,c.memo,c.cost],["H","I","J","K"]);
+    }
+  });
+  check("519 distinct delivery rows including leading zero, separate pack sizes",()=>{
+    const t=czroute(changed519({zip:"I",address:"H",memo:"H"})).template;
+    const data=["01234","56789"].map((zip,i)=>({...mp,vendorName:"최고집",vendorProductName:"300g x "+(i+1),purchaseQty:1,orderNo:"00"+i,zip,address:"addr"+i,memo:"msg"+i}));
+    const out=write(data,[t]);assert.equal(out.length,3);
+    data.forEach((p,i)=>{const r=out[i+1];assert.deepEqual(r.slice(0,3),[p.orderNo,p.vendorProductName,1]);assert.deepEqual(r.slice(7,10),[p.zip,p.address,p.memo]);assert(r.slice(10).every(x=>x===""));});
+  });
+  check("519 invalid column and unrelated conflicts remain blocked",()=>{
+    for(const fields of [{zip:"Z"},{zip:8},{zip:"I",receiverPhone:"H"},{zip:"I",vendorCode:"J"},{zip:"I",senderZip:"H"}])assert(czroute(changed519(fields)).reason);
+    const t=changed519({zip:"I"});assert(czroute(t,link).reason);assert(czroute({...t,headerRows:[header518.map((v,i)=>i===7?"other":v)]}).reason);
+  });
   console.log(`Verified ${count} compact cases. All transactions mocked; no external network or merchant writes.`);
 })().catch(e=>{console.error(e);process.exitCode=1;});

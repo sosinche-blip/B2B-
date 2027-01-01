@@ -17535,6 +17535,7 @@ function resolve5141(row:OrderRow,masters:TossOptionIdRow[]){
         const cols=route.template.columns;
         if(cols.vendorProductName&&!compactText(mapping.vendorProductName))return held("도매 품목명 확인 필요");
         if(cols.vendorCode&&!compactText(mapping.vendorCode))return held("도매상품코드 확인 필요 · "+cols.vendorCode+"열");
+        if(compactVendorKey(vendor)==="최고집"&&cols.zip==="H"&&!/^\d{5}$/.test(String(row.zip)))return held("받는분 우편번호 5자리 확인 필요 · H열");
         if(cols.zip&&!compactText(row.zip))return held("배송 우편번호 확인 필요 · "+cols.zip+"열");
         if(cols.cost&&!(Number.isFinite(mapping.cost)&&mapping.cost>0))return held("공급가 확인 필요 · "+cols.cost+"열");
         const p=buildPurchaseRows([row],[mapping])[0];
@@ -17652,7 +17653,7 @@ function resolve5141(row:OrderRow,masters:TossOptionIdRow[]){
           return r.length!==15||r[0]!==source[i].orderNo||!compactText(r[1])||r[1]!==chosen[i].mapping?.vendorProductName||
             !compactValidQty(r[2])||r[2]!==source[i].qty*chosen[i].mapping!.baseQty||
             ![3,4,5,6,7,8].every(j=>compactText(r[j]))||!/^\d{5}$/.test(String(r[7]))||
-            r[5]!==source[i].receiverName||r[6]!==source[i].receiverPhone||r[8]!==source[i].address||
+            r[5]!==source[i].receiverName||r[6]!==source[i].receiverPhone||r[7]!==source[i].zip||r[8]!==source[i].address||r[9]!==p.memo||
             [11,12,14].some(j=>r[j]!=="")||(template.columns.vendorCode&&r[13]!==p.vendorCode);
         }))throw Error("최고집 발주파일의 품목·수량·배송정보 확인 필요");
       }
