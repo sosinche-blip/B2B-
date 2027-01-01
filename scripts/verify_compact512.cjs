@@ -33,7 +33,7 @@ async function mockGenerate({failBlob=false,failAck=false,change=false,partial=f
   const purchase={vendorName:'최고집',purchaseQty:1};
   const candidate={api514:api?'A':undefined,row,vendor:'최고집',reason:'',mapping,link,template,purchase};
   if(existing)u.compactRemember(storage,'test',['P'+u.compactMarketOrderKey(row)],'purchase');
-  const ctx={...u,reserve514:async()=>{events.push('reserve');if(deny)throw Error('blocked')},compactLock512:{current:false},orderSelectionBusy:false,shipmentUploadBusy:false,adminplusAutomationBusy:false,window:{confirm:()=>true},settingsKey:'test',localStorage:storage,setCompactBusy512:()=>{},setCompactMessage512:x=>messages.push(x),setCompactRows512:()=>{},compactContext512:async()=>({}),compactReadOrders512:async mode=>mode==='invoice'?[{...row,orderStatus:'INSTRUCT'}]:extra?[row,{...row,orderNo:"9922",shipmentBoxId:"9933"}]:partial?[row,{...row,id:'second',optionId:'00103'}]:[row],compactClassify512:()=>extra?[candidate,{...candidate,row:{...row,orderNo:"9922",shipmentBoxId:"9933"}}]:[change?{...candidate,mapping:{...mapping,baseQty:2}}:candidate],safeFileName:x=>x,purchaseRowsToTemplate:()=>[['fake']],createXlsxBlob:async()=>{events.push('generate');if(failBlob)throw Error('fake workbook failure');return {size:10};},setCompactFiles512:fn=>{const next=fn(files);files.splice(0,files.length,...next);},folderHandles:{},isLikelyMobileDevice:()=>true,saveBlobWithDownload:()=>events.push('download'),setPurchaseHistory:()=>{},setOrders:()=>{},mergePurchaseHistory:x=>x,makePurchaseHistoryRows:()=>[],upsertSelectedOrderRows:()=>({rows:[]}),markOrdersAsPreparing:()=>[],isPreparingStatus:(_c,s)=>s==='INSTRUCT',callApi:async(p,b,o)=>{assert.equal(p,'/api/integrations/orders/acknowledge-execute');assert(o.noGatewayReplay);events.push('ack');if(failAck)throw Error('mock lost reply');return {ok:true,externalApiExecuted:true,summary:{requested:1,succeeded:1}};}};
+  const ctx={...u,reserve514:async()=>{events.push('reserve');if(deny)throw Error('blocked')},compactLock512:{current:false},orderSelectionBusy:false,shipmentUploadBusy:false,adminplusAutomationBusy:false,window:{confirm:()=>true},settingsKey:'test',localStorage:storage,setCompactBusy512:()=>{},setCompactMessage512:x=>messages.push(x),setCompactRows512:()=>{},setPicked513:()=>{},setCollected513:()=>{},compactContext512:async()=>({}),compactReadOrders512:async mode=>mode==='invoice'?[{...row,orderStatus:'INSTRUCT'}]:extra?[row,{...row,orderNo:"9922",shipmentBoxId:"9933"}]:partial?[row,{...row,id:'second',optionId:'00103'}]:[row],compactClassify512:()=>extra?[candidate,{...candidate,row:{...row,orderNo:"9922",shipmentBoxId:"9933"}}]:[change?{...candidate,mapping:{...mapping,baseQty:2}}:candidate],safeFileName:x=>x,purchaseRowsToTemplate:()=>[['fake']],createXlsxBlob:async()=>{events.push('generate');if(failBlob)throw Error('fake workbook failure');return {size:10};},setCompactFiles512:fn=>{const next=fn(files);files.splice(0,files.length,...next);},folderHandles:{},isLikelyMobileDevice:()=>true,saveBlobWithDownload:()=>events.push('download'),setPurchaseHistory:()=>{},setOrders:()=>{},mergePurchaseHistory:x=>x,makePurchaseHistoryRows:()=>[],upsertSelectedOrderRows:()=>({rows:[]}),markOrdersAsPreparing:()=>[],isPreparingStatus:(_c,s)=>s==='INSTRUCT',callApi:async(p,b,o)=>{assert.equal(p,'/api/integrations/orders/acknowledge-execute');assert(o.noGatewayReplay);events.push('ack');if(failAck)throw Error('mock lost reply');return {ok:true,externalApiExecuted:true,summary:{requested:1,succeeded:1}};}};
   const run=evaluate(block+'\nmodule.exports=compactGenerate512;',ctx);await run('최고집',[candidate]);return {events,files,messages,storage};
 }
 (async()=>{
@@ -119,5 +119,42 @@ async function mockGenerate({failBlob=false,failAck=false,change=false,partial=f
   check("Mango disabled, duplicate and conflicting templates held",()=>{assert(mr([{...mt,enabled:false}]).reason);assert(mr([mt,mt]).reason);assert(mr([{...mt,columns:{...mt.columns,orderNo:"J"}}]).reason);assert(!mr([mt]).reason)});
   check("Mango exact domain and account required",()=>{assert(mr([],"https://other.adminplus.co.kr").reason);assert(mr([],ml.url,false).reason)});
   check("Mango missing product, bad zip or qty held before reservation",()=>{for(const change of [{zip:"1234"},{vendorProductName:""},{purchaseQty:0}])assert.throws(()=>makeM({...mp,...change}))});
+
+  const valid516=classifier([order],context,'purchase')[0];
+  const held516={row:{...ts,productName:"KIM",optionName:"300g",optionId:""},vendor:"미매핑",reason:"토스 상품·재고 ID 일치 항목 없음"};
+  const api516={...valid516,api514:"A",vendor:"망고컴퍼니",row:{...order,orderNo:"7777",productName:"CRAB"}};
+  const draw516=(rows,selected=[],extra={})=>view513({...u,compactRows512:rows,picked513:selected,collected513:selected,groupBy:(arr,key)=>Object.groupBy(arr,key),...extra})();
+  const key516=c=>u.compactMarketOrderKey(c.row);
+  function nodes516(x,type){return React.Children.toArray(x).flatMap(v=>v.type===type?[v]:v.props?nodes516(v.props.children,type):[])}
+  check("516 all orders visible including unlinked and API",()=>{
+    const h=renderToStaticMarkup(draw516([held516,api516,valid516]));
+    assert(h.includes('KIM')&&h.includes('CRAB')&&h.includes('전체 3건')&&!h.includes("제외 사유")&&!h.includes("펼치기"));
+  });
+  check("516 review selection and collect cannot generate",()=>{
+    let picked=[],collected=[];
+    const handlers={setPicked513:f=>picked=f(picked),setCollected513:v=>collected=v};
+    const cb=nodes516(draw516([held516],[],handlers),'input').find(v=>v.props.type==='checkbox');
+    assert(!cb.props.disabled);cb.props.onChange({currentTarget:{checked:true}});
+    const btn=nodes516(draw516([held516],[],{...handlers,picked513:picked}),'button').find(v=>String(v.props.children).includes('선택 주문 수집'));
+    assert(!btn.props.disabled);btn.props.onClick();assert.equal(collected[0],key516(held516));
+    const h=renderToStaticMarkup(draw516([held516],collected));
+    assert(h.includes("파일 생성 보류")&&!h.includes("엑셀 생성 · 상품준비중"));
+  });
+  check("516 mixed review and API export targets only eligible rows",()=>{
+    const rows=[held516,api516];let sent;
+    const tree=draw516(rows,rows.map(key516),{compactGenerate512:(vendor,items)=>sent=items});
+    nodes516(tree,'button').find(v=>v.props.children==='엑셀 생성 · 상품준비중').props.onClick();
+    assert.equal(sent.length,1);assert.equal(sent[0],api516);
+  });
+  check("516 duplicate history stays visible but locked",()=>{
+    const x={...valid516,reason:"기존 발주·파일생성 또는 처리 확인 필요"};
+    const tree=draw516([x],[key516(x)]);assert(nodes516(tree,'input').find(v=>v.props.type==='checkbox').props.disabled);
+    assert(!renderToStaticMarkup(tree).includes("엑셀 생성 · 상품준비중"));
+  });
+  check("516 bulk selection omits API and review orders",()=>{
+    let picks;const tree=draw516([api516,held516,valid516],[],{setPicked513:v=>picks=v,setCollected513:()=>{}});
+    nodes516(tree,'button').find(v=>v.props.children==="로그인 업체 전체 선택").props.onClick();
+    assert.equal(picks.length,1);assert.equal(picks[0],key516(valid516));
+  });
   console.log(`Verified ${count} compact cases. All transactions mocked; no external network or merchant writes.`);
 })().catch(e=>{console.error(e);process.exitCode=1;});

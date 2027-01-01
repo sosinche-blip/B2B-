@@ -4,3 +4,13 @@
 #root .compact512 .compact513-order input[type=checkbox]{position:static;width:22px;height:22px;min-height:22px;flex:none;accent-color:#2359d9;margin:0}
 #root .compact512 .compact513-order span{min-width:0}
 #root .compact512 .compact512-actions button{max-width:100%;min-width:0;touch-action:manipulation}
+
+#root .compact512 .order516{border:1px solid #dce6eb;border-radius:10px;margin:10px 0;padding:0 12px;min-width:0}
+#root .compact512 .selected516{border-color:#2359d9;background:#f4f8ff}
+#root .compact512 .order516 .compact513-order{border:0;padding:12px 0;align-items:flex-start}
+#root .compact512 .order516 small{display:block;font-size:.86rem;color:#456275;overflow-wrap:anywhere}
+#root .compact512 .line516{display:block;margin:6px 0;font-weight:500}
+#root .compact512 .order516 b{font-size:.86rem}
+#root .compact512 .ok516{color:#006753}
+#root .compact512 .hold516{color:#93530c}
+#root .compact512 .order516 summary{padding:10px 0;min-height:44px;border-top:1px solid #dce6eb}
